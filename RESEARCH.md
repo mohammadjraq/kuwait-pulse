@@ -1,0 +1,43 @@
+# Kuwait Pulse | Source and procurement register
+
+Reviewed 28 December 2026, Kuwait. This desk review records publisher pages and indexed examples. A directory entry does not establish that an endpoint works from the deployment region or grants commercial rights. No live coverage, OCR performance, redistribution rights or completeness are implied. “Unverified” means further investigation is needed.
+
+## Kuwait publishers
+
+| Outlet and website | Editions and archive evidence | Feeds and constraints |
+|---|---|---|
+| [KUNA](https://www.kuna.net.kw/ar/Home) | [Article example](https://www.kuna.net.kw/ar/News?newsId=3001109). Treat as a wire service outside the daily newspaper denominator. | RSS unverified. Ask about bilingual wire licensing and backfill. |
+| [Al Rai](https://www.alraimedia.com/) | [Date selector](https://www.alraimedia.com/newspaper/pdf) linked a dated Dec 27 PDF. Binary retrieval unverified. | RSS unverified. Confirm masthead date even when a link resolves. |
+| [Al Qabas](https://www.alqabas.com/) | [Account page](https://www.alqabas.com/account/) lists an edition archive and paid plans. Public PDF unverified. | RSS unverified. Negotiate institutional access. |
+| [Al Anbaa](https://www.alanba.com.kw/) | [Edition viewer](https://pdf.alanba.com.kw/) resolved to Dec 28. Homepage offers archives. Direct download requires validation. | [RSS and JSON](https://www.alanba.com.kw/RSS) include [local news](https://www.alanba.com.kw/rss/kuwait-news). Personal-use and attribution terms warrant written commercial clearance. |
+| [Al Jarida](https://www.aljarida.com/) | [Past issues](https://www.aljarida.com/الأعداد-السابقة) list downloads. [Indexed PDF](https://www.aljarida.com/jarida/uploads/pdf/2026/12/27/aljarida-20261227-1.pdf?ts=214538). | RSS unverified. Prioritize edition validation here. |
+| [Al Nahar](https://www.annaharkw.com/annahar/default.aspx) | [PDF directory](https://www.annaharkw.com/annahar/Pdfs.aspx) listed Dec 28 and a past-issues link. Target unavailable to research tool. [Separate page example](https://annaharkw.com/annahar/Resources/PdfPages/2026-11-02/P16.pdf). | RSS unverified. Require an expected-page manifest before completion. |
+| [Al Seyassah](https://alseyassah.com/) | [Dated issue index](https://alseyassah.com/عدد-اليوم/) and [indexed PDF](https://alseyassah.com/alseyassah/uploads/images/2026/02/07/111816.pdf). | [RSS directory](https://alseyassah.com/rss/) lists [edition feed](https://alseyassah.com/rssFeed/100/) and [latest](https://alseyassah.com/rssFeed/0/). |
+| [Kuwait Times](https://kuwaittimes.com/) | [Paper archive](https://kuwaittimes.com/archive-pdf/) and [indexed PDF](https://kuwaittimes.com/uploads/pdf/2026/12/01/kt_pdf-20261201-1.pdf?ts=220627). | [RSS directory](https://kuwaittimes.com/rss/) lists [latest](https://kuwaittimes.com/rssFeed/0). XML could not be read through research tool. |
+| [Arab Times](https://www.arabtimesonline.com/) | [Indexed PDF](https://www.arabtimesonline.com/arabtimes/uploads/images/2026/12/19/154545.pdf). Verify issue metadata and completeness. | [RSS directory](https://www.arabtimesonline.com/rss/) includes [E-Paper](https://www.arabtimesonline.com/rssFeed/89/) and [latest](https://www.arabtimesonline.com/rssFeed/0/). |
+| [Al Wasat](https://www.alwasat.com.kw/ArticleDetail.aspx?id=178722) | [Indexed archive PDF](https://www.alwasat.com.kw/Archive/21jbttdsxbbjtgnfttrbqhzxjouvsikhnqigwjmatxfexhykwk.pdf). Discovery path unverified. | RSS unverified. Discover actual links, avoid filename guesses. |
+
+Additional candidates include [The Times Kuwait](https://timeskuwait.com/category/news/kuwait-news/) for English coverage and [Al Shahed](https://alshahedkw.com/pdf/2026/6099-27-10-2026_JP73CW7R47AW6SKZL67XA7AH%3D%3D.pdf) for Arabic print. Confirm current publishing cadence before adding either to daily totals.
+
+For each source, record permission for retrieval, OCR, indexing, retention, summaries, clipping, redistribution and cross-tenant reuse separately. Respect publisher rules and rate limits. Test each approved feed from its deployment region for parseable XML, latest dates, stable IDs, duplicates and actual keyword matches. Handle access errors, stale content and invalid formats separately. Reconcile the printed date, publisher index, supplements and pagination before reporting completion.
+
+## Authorized search routes
+
+- [X](https://docs.x.com/x-api/posts/search/introduction) offers recent search covering seven days. Budget for usage and verify archive and streaming entitlements.
+- [YouTube](https://developers.google.com/youtube/v3/docs/search/list) requires project credentials and [quota planning](https://developers.google.com/youtube/v3/determine_quota_cost). Video discovery does not establish transcript access.
+- [Threads](https://www.postman.com/meta/threads/request/34203612-b3b2c12a-7ce6-4d86-a3c6-6d31e3b66ea1) documents keyword search. Validate user tokens, scopes, limits and permitted retention. For [Facebook and Instagram](https://developers.facebook.com/docs/), restrict collection to approved scopes and authorized accounts or licensed partner access. Platform-wide search remains unverified.
+- [TikTok Research](https://developers.tiktok.com/docs/en/research-api-codebook) targets qualifying nonprofit research. Seek a commercial provider. [LinkedIn](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-overview) supports authorized page management. Broad listening requires separate access.
+- [Telegram Bot API](https://core.telegram.org/bots/api) supports channel updates where the bot has access. Do not assume historical global search.
+- [Google Custom Search JSON](https://developers.google.com/custom-search/v1/overview) is closed to new customers. Evaluate licensed news and web discovery providers. No supported commercial Google News search endpoint was verified.
+
+## Arabic OCR evaluation
+
+Compare [Tesseract Arabic](https://github.com/tesseract-ocr/tessdata_best/blob/main/ara.traineddata) and [PaddleOCR](https://paddlepaddle.github.io/PaddleX/3.7/en/module_usage/tutorials/ocr_modules/text_recognition.html) locally. Test [Vision](https://docs.cloud.google.com/vision/docs/languages), [Document AI](https://docs.cloud.google.com/document-ai/docs/processors-list), [Azure Read](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/language-support-ocr) and [ABBYY](https://support.abbyy.com/hc/en-us/articles/360016365800-OCR-for-Arabic-and-Farsi) only after procurement, residency and processing approval. No paid calls or comparative benchmark performed.
+
+Sample licensed issues across publishers and dates. Include mixed scripts, tiny type, ads, rotations, damaged scans and nonmatches. Have two independent readers annotate text, names, positions and page counts, adjudicating disagreements. Reserve unseen editions for final testing. Evaluate embedded text, rendered OCR and the merged index separately. Track character error rate, keyword recall TP/(TP+FN), precision TP/(TP+FP), false matches, missed mentions, page failures, processing delay and cost by source. Score exact and approximate matches separately. Keep unreadable pages in coverage denominators. Treat 99% recall as an unverified target.
+
+## Monthly pilot cost scenario
+
+Assume nine papers × 32 pages × 30 days = 8,640 distinct pages. Using the [CBK](https://www.cbk.gov.kw/en/monetary-policy/market-operations/exchange-rates) Dec 27 reference of 0.3101 KWD/USD, one [Lightsail](https://aws.amazon.com/lightsail/pricing/) 4 GB instance at USD 24 is about KWD 7.44. One [Vision document OCR](https://cloud.google.com/vision/pricing) pass with 1,000 free units available and USD 1.50 per additional thousand costs USD 11.46 or KWD 3.55. Combined illustrative baseline is KWD 11.00 monthly after rounding the total. [Document AI](https://cloud.google.com/products/document-ai/pricing) offers a comparable base OCR tier. Count retries, tiled images and secondary processing separately.
+
+This is a single-node cost floor, unsuitable for production sizing. Database, backups, storage, transfer, observability, support, AI, publisher and social contracts remain unpriced. At a proposed 70% gross margin, divide expected direct monthly cost per paying account by 0.30. Trial price hypotheses of KWD 9 individual, 39 professional and 199 enterprise per month require cost ceilings of KWD 2.70, 11.70 and 59.70 respectively. Annual hypotheses of 90, 390 and 1,990 reduce those monthly ceilings to 2.25, 9.75 and 49.75. Obtain quotes and measured usage before offering plans. Price restricted feeds separately when allowed.
