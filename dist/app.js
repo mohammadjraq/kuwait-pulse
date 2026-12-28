@@ -57,10 +57,34 @@ function empty(){return '<p class="sp">'+t('No matches in the available archive.
 function feed(){return '<div class="list"><div class="between"><h1>'+t('News feed','الأخبار')+'</h1><span class="badge">'+statusText()+'</span></div><p>'+t('Publisher links with brief summaries. All times in Kuwait.','روابط الناشرين مع ملخصات قصيرة. التوقيت المحلي للكويت.')+'</p><div class="row sp"><input type=search aria-label="Search" placeholder="'+t('Search mentions','البحث في الأخبار')+'" value="'+esc(query)+'" oninput="query=this.value;redraw()">'+ib('saved=!saved;render()',10,t('Saved','المحفوظات'),saved?'primary':'')+'</div><div class="actions"><select aria-label="Source" onchange="source=this.value;redraw()"><option value="-1">'+t('All sources','كل المصادر')+'</option>'+options(t(sources,arabic),source)+'</select><select aria-label="Keyword" onchange="kw=this.value;redraw()"><option value="-1">'+t('All keywords','كل الكلمات')+'</option>'+options(S.keys.map(k=>(k.group?k.group+' / ':'')+k.v),kw)+'</select>'+btn('resetFilters();render()',t('Reset','إعادة ضبط'))+'</div><details><summary class="sub sp">'+t('Date range','الفترة الزمنية')+'</summary><div class="actions"><input type=date value="'+from+'" onchange="from=this.value;redraw()"><input type=date value="'+until+'" onchange="until=this.value;redraw()"></div></details><div id="cards" class="list">'+cards()+'</div></div>'}
 function filtered(){return hits().filter(a=>(!saved||S.saved.includes(a[4]))&&(source<0||a[0]==source)&&(kw<0||matches(a,S.keys[kw]))&&norm(a[2]+a[3]).includes(norm(query))&&a[1]>=from&&(!until||a[1].slice(0,10)<=until))}
 function highlight(s){let html=esc(s);const values=S.keys.filter(k=>k.on&&k.v.trim()).map(k=>esc(k.v).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));return values.length?html.replace(new RegExp(values.join('|'),'gi'),'<mark>$&</mark>'):html}
+const feedIcons={
+ website:['Website','موقع إلكتروني','<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.2" ry="9.5"/><path d="M3 12h18"/>'],
+ pdf:['Newspaper edition','النسخة الورقية','<path d="M5 21h14a2 2 0 0 0 2-2V3H7v16a2 2 0 0 1-4 0V8h4"/><path d="M10 7h8m-8 10h8m-3-6h3m-3 3h3"/><rect x="10" y="10.5" width="2.5" height="4" fill="currentColor" stroke="none"/>'],
+ instagram:['Instagram','إنستغرام','<rect x="2.8" y="2.8" width="18.4" height="18.4" rx="5.4" stroke-width="2.1"/><circle cx="12" cy="12" r="4.4" stroke-width="2.1"/><circle fill="white" stroke="none" cx="17.6" cy="6.6" r="1.3"/>'],
+ youtube:['YouTube','يوتيوب','<rect x="1" y="4.6" width="22" height="14.8" rx="4.5" fill="white" stroke="none"/><path d="M10 8.5v7l6-3.5Z" fill="#ff0033" stroke="none"/>'],
+ x:['X','إكس','<path fill="white" stroke="none" fill-rule="evenodd" d="M2 3h6.5L14 10l6-7h2l-7 8.3L22.5 21H16l-5.8-7.5L3.8 21H1.6l7.6-8.8ZM5.2 4.6 16.8 19.4h2.5L7.7 4.6Z"/>'],
+}
+function feedChannel(a){
+ if(a[6]==='pdf')return 'pdf'
+ let url
+ try{url=new URL(a[4])}catch{return null}
+ if(!/^https?:$/.test(url.protocol))return null
+ const host=url.hostname.replace(/\.$/,'')
+ if(/(^|\.)instagram\.com$/.test(host))return 'instagram'
+ if(/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/.test(host))return 'youtube'
+ if(/(^|\.)(x\.com|twitter\.com)$/.test(host))return 'x'
+ return /\.pdf$/i.test(url.pathname)||url.searchParams.get('format')==='pdf'?'pdf':'website'
+}
+function feedIcon(a){
+ const type=feedChannel(a)
+ if(!type)return ''
+ const [en,ar,shape]=feedIcons[type],label=t(en,ar)
+ return '<span class="feed-icon feed-'+type+'" role="img" aria-label="'+label+'" title="'+label+'"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+shape+'</svg></span>'
+}
 function cards(){let rows=filtered()
  return '<div class="between"><b>'+rows.length+t(' results',' نتائج')+'</b>'+btn('selectAll()',t('Select all','تحديد الكل'),null,'link')+'</div>'+ (rows.map(a=>{
  let [s,d,h,p,url]=a,i=articles().indexOf(a)
- return '<article id=a'+i+'><div class="between"><div class="row"><input aria-label="Select" type=checkbox '+(selected.includes(url)?'checked':'')+' onchange="choose('+i+')"><span class="tile">'+sources[s].split(' ').map(w=>w[0]).join('')+'</span><b>'+esc(publisher(a))+'</b>'+(fresh.has(url)?'<span class="badge">'+t('New','جديد')+'</span>':'')+'</div>'+ib('bookmark('+i+')',10,t('Bookmark','حفظ'),S.saved.includes(url)?'primary':'')+'</div><h2 class="sp" dir=auto>'+highlight(h)+'</h2><p dir=auto>'+highlight(p)+'</p><footer class="between"><span>'+esc(publisher(a))+' · '+stamp(a)+'</span><a target=_blank rel=noopener href="'+esc(url)+'">'+t('Original','المصدر')+'</a></footer></article>'}).join('')||empty())
+ return '<article id=a'+i+'><div class="between"><div class="row"><input aria-label="Select" type=checkbox '+(selected.includes(url)?'checked':'')+' onchange="choose('+i+')"><span class="tile">'+sources[s].split(' ').map(w=>w[0]).join('')+'</span><b dir="auto">'+esc(publisher(a))+'</b>'+feedIcon(a)+(fresh.has(url)?'<span class="badge">'+t('New','جديد')+'</span>':'')+'</div>'+ib('bookmark('+i+')',10,t('Bookmark','حفظ'),S.saved.includes(url)?'primary':'')+'</div><h2 class="sp" dir=auto>'+highlight(h)+'</h2><p dir=auto>'+highlight(p)+'</p><footer class="between"><span>'+esc(publisher(a))+' · '+stamp(a)+'</span><a target=_blank rel=noopener href="'+esc(url)+'">'+t('Original','المصدر')+'</a></footer></article>'}).join('')||empty())
 }
 function redraw(){$('#cards').innerHTML=cards();updateBar()}
 function toggle(arr,url){if(arr.includes(url))arr.splice(arr.indexOf(url),1);else arr.push(url)}

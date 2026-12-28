@@ -13,6 +13,20 @@ query='pafn';assert.equal(filtered().length,2)
 source=2;assert.equal(filtered().length,0)
 resetFilters();from='2026-12-01';assert.equal(filtered().length,2)
 resetFilters()
+for(const [path,type] of [
+ ['example.com/story','website'],['example.com/issue.PDF#page=3','pdf'],
+ ['example.com/read?format=pdf','pdf'],['www.instagram.com/p/abc','instagram'],
+ ['m.youtube.com/watch','youtube'],['youtu.be/abc','youtube'],
+ ['x.com/user/status/1','x'],['twitter.com/user','x'],
+ ['notx.com/article','website'],['instagram.com.example.org','website']
+])assert.equal(feedChannel([0,'','','','https://'+path]),type)
+const edition=[0,'','','','https://example.org/issue',[],'pdf']
+assert.equal(feedChannel(edition),'pdf')
+assert.equal(feedIcon([0,'','','','invalid']),'')
+assert(cards().includes('class="feed-icon feed-website"'))
+S.ar=true
+assert(feedIcon(edition).includes('aria-label="النسخة الورقية"'))
+S.ar=false
 // server-verified matches in full text, live records, and newly arrived items first
 assert(matches([0,'','x','',  'u',['PAFN']],key('PAFN')))
 assert(!matches([0,'','x','','u',['PAFN']],{...key('PAFN'),on:false}))
