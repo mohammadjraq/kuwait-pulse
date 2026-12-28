@@ -20,6 +20,11 @@ for(const [path,type] of [
  ['x.com/user/status/1','x'],['twitter.com/user','x'],
  ['notx.com/article','website'],['instagram.com.example.org','website']
 ])assert.equal(feedChannel([0,'','','','https://'+path]),type)
+for(const [path,video] of [
+ ['www.youtube.com/watch?v=abc',true],['youtu.be/abc',true],['youtube.com/shorts/abc',true],['youtube.com/@channel',false],
+ ['www.instagram.com/reel/abc/',true],['www.instagram.com/p/abc',false],['x.com/user/status/1/video/1',true],
+ ['x.com/user/status/1',false],['kuwaittimes.com/article/1/video-report',false]
+])assert.equal(isVideo([0,'','','','https://'+path]),video,path)
 const edition=[0,'','','','https://example.org/issue',[],'pdf']
 assert.equal(feedChannel(edition),'pdf')
 assert.equal(feedIcon([0,'','','','invalid']),'')
