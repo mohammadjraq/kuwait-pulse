@@ -1,0 +1,310 @@
+"""Background workers: `python workers.py monitor|scanner|backfill`."""
+import fcntl, hashlib, json, logging, os, sys, time
+from datetime import datetime, timedelta
+from pathlib import Path
+import websearch
+from clip import find
+from matching import matches, variants
+from sources import (RSS, SITEMAPS, PDF_INDEX, UNAVAILABLE, LIMITED, NAMES, disabled, fetch, parse_rss, sitemap_urls,
+                     read_article, pdf_links, local)
+from store import TZ, db, beat, attempt, save_page, get_keywords, now, canonical
+
+BACKFILL_DAYS = 30
+
+
+def seconds(name, default, minimum):
+    return max(minimum, int(os.getenv(name, default)))
+
+
+def cache_dir():
+    return Path(os.getenv('PULSE_CACHE', 'cache'))
+
+
+def poll_rss(fetcher=fetch):
+    for i, url in RSS.items():
+        if i in disabled():
+            continue
+        try:
+            rows = parse_rss(i, fetcher(url))
+            with db() as c:
+                for source, published, title, summary, link in rows:
+                    save_page(c, source, published, title, summary, link, 'rss')
+            attempt(i, 'rss', 'RSS retrieved', len(rows))
+        except Exception as exc:
+            logging.warning('RSS %s: %s', i, type(exc).__name__)
+            attempt(i, 'rss', 'RSS failed: ' + type(exc).__name__)
+
+
+def poll_sitemap(i, since, limit, fetcher=fetch, pause=1.0, worker='monitor'):
+    """Fetch full text of listed articles not seen yet. Each article is fetched once."""
+    listed = sitemap_urls(i, since, fetcher)
+    with db() as c:
+        have = {k for k, in c.execute('SELECT key FROM pages WHERE source=? AND body!=""', (i,))}
+    todo = [(u, m) for u, m in listed if canonical(u) not in have]
+    failed = 0
+    for n, (url, _) in enumerate(todo[:limit]):
+        try:
+            a = read_article(fetcher(url, 3_000_000, 30))
+            if not a['published'] or not a['title']:
+                raise ValueError('undated')
+            with db() as c:
+                save_page(c, i, local(a['published']), a['title'], a['summary'], url, 'website', a['body'] or a['summary'])
+        except Exception:
+            failed += 1
+        if n % 20 == 0:
+            beat(worker, 'running', f'{NAMES[i]} article {n + 1}/{min(len(todo), limit)}')
+        time.sleep(pause)
+    remaining = max(0, len(todo) - limit)
+    attempt(i, 'sitemap', f'Sitemap: {len(listed)} listed, {failed} unreadable, {remaining} pending',
+            min(len(todo), limit) - failed)
+    return dict(listed=len(listed), failed=failed, pending=remaining)
+
+
+def monitor_once(fetcher=fetch):
+    beat('monitor', 'running', 'RSS')
+    poll_rss(fetcher)
+    since = datetime.now(TZ).date() - timedelta(days=1)
+    for i in SITEMAPS:
+        if i not in disabled():
+            try:
+                poll_sitemap(i, since, seconds('SITEMAP_BATCH', 60, 0), fetcher)
+            except Exception as exc:
+                attempt(i, 'sitemap', 'Sitemap failed: ' + type(exc).__name__)
+    if websearch.state() == 'enabled':
+        interval = seconds('OPENAI_INTERVAL_SECONDS', 86400, 3600)
+        cutoff = (datetime.now(TZ) - timedelta(seconds=interval)).isoformat(timespec='seconds')
+        with db() as c:
+            _, keys = get_keywords(c)
+            recent = {t for t, in c.execute('SELECT term FROM calls WHERE at>?', (cutoff,))}
+        for k in keys:
+            if k['on'] and websearch.norm(k['v']) not in recent:
+                beat('monitor', 'running', 'web search')
+                websearch.search(k, 2, 'monitor', fetcher=fetcher)
+
+
+# --- PDF editions -----------------------------------------------------------
+
+def edition(source, day, url, fetcher=fetch):
+    """Download and read one issue once. A new ?ts= revision is a new URL; identical bytes reuse the result.
+
+    The lock stops the scanner and backfill from reading the same issue twice and bounds OCR memory.
+    """
+    cache_dir().mkdir(parents=True, exist_ok=True)
+    with open(cache_dir() / '.ocr.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _edition(source, day, url, fetcher)
+
+
+def _edition(source, day, url, fetcher):
+    from scan import process
+    with db() as c:
+        row = c.execute('SELECT status, attempts FROM editions WHERE url=?', (url,)).fetchone()
+    attempts = row[1] if row else 0
+    if row and (row[0] in ('complete', 'review') or attempts >= seconds('OCR_MAX_ATTEMPTS', 3, 1)):
+        return row[0]
+    digest, report = None, {}
+    try:
+        payload = fetcher(url, 80_000_000, 300)
+        digest = hashlib.sha256(payload).hexdigest()
+        with db() as c:
+            done = c.execute("SELECT status, report FROM editions WHERE digest=? AND status IN('complete','review')",
+                             (digest,)).fetchone()
+        if done:
+            status, report = done[0], json.loads(done[1])
+        else:
+            path = cache_dir() / (digest + '.pdf')
+            path.write_bytes(payload)
+            report = process(path, day, cache=cache_dir())
+            index_edition(source, day, url, Path(report.pop('cache')), report['pages'])
+            status = 'complete' if report['complete'] else 'review'
+    except Exception as exc:
+        logging.warning('Edition %s %s: %s', source, day, exc)
+        status, report = 'failed', dict(error=str(exc)[:200] if isinstance(exc, ValueError) else type(exc).__name__)
+    with db() as c:
+        c.execute('INSERT OR REPLACE INTO editions VALUES(?,?,?,?,?,?,?,?)',
+                  (url, source, str(day), digest, status, attempts + 1, json.dumps(report), now()))
+    return status
+
+
+def index_edition(source, day, url, folder, pages):
+    """One searchable record per page, so keywords added later still match stored issues."""
+    for n in range(1, pages + 1):
+        data = json.loads((folder / f'{n}.json').read_text())
+        body = ' '.join(' '.join(w[4] for w in data[layer]) for layer in ('native', 'ocr'))
+        with db() as c:
+            save_page(c, source, f'{day}T00:00', f'{NAMES[source]} · PDF {day} · page {n}', '',
+                      f'{url}#page={n}', 'pdf', body)
+
+
+def scan_day(source, links, day, fetcher=fetch):
+    if day not in links:
+        return 'not listed'
+    return edition(source, day, links[day], fetcher)
+
+
+def scan_once(fetcher=fetch):
+    """True when every enabled PDF source has today's issue processed."""
+    today = datetime.now(TZ).date()
+    done = True
+    for i in PDF_INDEX:
+        if i in disabled():
+            continue
+        beat('scanner', 'running', NAMES[i])
+        try:
+            links = pdf_links(i, today - timedelta(days=1), fetcher)
+            results = {d: edition(i, d, u, fetcher) for d, u in sorted(links.items())}
+            attempt(i, 'pdf', f'PDF {today}: {results.get(today, "not listed yet")}', len(links))
+            done = done and results.get(today) in ('complete', 'review')
+        except Exception as exc:
+            attempt(i, 'pdf', 'PDF discovery failed: ' + type(exc).__name__)
+            done = False
+    cleanup()
+    return done
+
+
+def cleanup():
+    """Delete old PDFs and OCR output, then the oldest PDFs until under the size cap. Matches stay in SQLite."""
+    root = cache_dir()
+    if not root.exists():
+        return
+    old_pdf = time.time() - seconds('PDF_RETENTION_DAYS', 3, 0) * 86400
+    old_json = time.time() - seconds('OCR_RETENTION_DAYS', 40, 0) * 86400
+    for path in root.rglob('*'):
+        if path.is_file() and path.name != '.ocr.lock' and path.stat().st_mtime < (old_pdf if path.suffix == '.pdf' else old_json):
+            path.unlink()
+    cap = seconds('PDF_CACHE_MAX_MB', 1000, 0) * 1_000_000
+    pdfs = sorted(root.glob('*.pdf'), key=lambda p: p.stat().st_mtime)
+    total = sum(p.stat().st_size for p in pdfs)
+    while pdfs and total > cap:
+        total -= pdfs[0].stat().st_size
+        pdfs.pop(0).unlink()
+    for folder in root.iterdir():
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+
+
+def next_run(now_, done):
+    """Minutes-resolution schedule: frequent after Kuwait midnight, hourly once today's issues are in.
+
+    SCAN_SCHEDULE is "fromHour:everyMinutes,..." in Asia/Kuwait time.
+    """
+    steps = [tuple(map(int, s.split(':'))) for s in os.getenv('SCAN_SCHEDULE', '0:5,2:10,4:15,6:30,12:60').split(',')]
+    step = next((m for h, m in sorted(steps, reverse=True) if now_.hour >= h), 60)
+    step = max(5, 60 if done else step)
+    target = now_.replace(second=0, microsecond=0) + timedelta(minutes=step - now_.minute % step)
+    midnight = (now_ + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
+    return min(target, midnight)
+
+
+# --- 30-day backfill --------------------------------------------------------
+
+def run_backfill(job_term, keyword, coverage, fetcher=fetch, client=None, pause=1.0):
+    """Website, PDF and web-search channels run independently; one failing never blocks another."""
+    today = datetime.now(TZ).date()
+    since = today - timedelta(days=BACKFILL_DAYS)
+
+    def save():
+        with db() as c:
+            c.execute('UPDATE jobs SET coverage=?, updated=? WHERE term=?',
+                      (json.dumps(coverage, ensure_ascii=False), now(), job_term))
+
+    def unfinished(channel):
+        return coverage.get(channel, {}).get('status') not in ('finished', 'searched')
+
+    if unfinished('website'):
+        sources = {NAMES[i]: 'unavailable: ' + why for i, why in UNAVAILABLE['website'].items()}
+        pending = False
+        for i in sorted(set(RSS) | set(SITEMAPS)):
+            if i in disabled():
+                sources[NAMES[i]] = 'disabled'
+            elif i not in SITEMAPS:
+                sources[NAMES[i]] = 'partial: ' + LIMITED['website'][i]
+            else:
+                try:
+                    r = poll_sitemap(i, since, seconds('BACKFILL_BATCH', 400, 1), fetcher, pause, 'backfill')
+                    pending = pending or r['pending'] > 0
+                    sources[NAMES[i]] = (f"{'searched' if not r['pending'] and not r['failed'] else 'partial'}: "
+                                         f"{r['listed']} listed, {r['failed']} unreadable, {r['pending']} pending")
+                except Exception as exc:
+                    sources[NAMES[i]] = 'failed: ' + type(exc).__name__
+        coverage['website'] = dict(status='in progress' if pending else 'finished', sources=sources)
+        save()
+
+    if unfinished('pdf'):
+        sources = {NAMES[i]: 'unavailable: ' + why for i, why in UNAVAILABLE['pdf'].items()}
+        for i in PDF_INDEX:
+            if i in disabled():
+                sources[NAMES[i]] = 'disabled'
+                continue
+            try:
+                links = pdf_links(i, since, fetcher)
+                results = []
+                for day, url in sorted(links.items(), reverse=True):
+                    beat('backfill', 'running', f'{NAMES[i]} PDF {day}')
+                    results.append(edition(i, day, url, fetcher))
+                    cleanup()
+                ok = results.count('complete')
+                note = '; ' + LIMITED['pdf'][i] if i in LIMITED['pdf'] else ''
+                sources[NAMES[i]] = (f'partial: {ok} of {BACKFILL_DAYS} days complete, {results.count("review")} need review, '
+                                     f'{results.count("failed")} failed, {BACKFILL_DAYS - len(results)} not listed{note}')
+            except Exception as exc:
+                sources[NAMES[i]] = 'failed: ' + type(exc).__name__
+        coverage['pdf'] = dict(status='finished', sources=sources)
+        save()
+
+    if unfinished('openai'):
+        result = websearch.search(keyword, BACKFILL_DAYS, 'backfill', client=client, fetcher=fetcher)
+        if result['status'].startswith('searched'):
+            result = {**result, 'status': 'searched', 'note': result['status']}
+        coverage['openai'] = result
+        save()
+    return coverage
+
+
+def needs_work(coverage):
+    openai = coverage.get('openai', {}).get('status', '')
+    waiting = openai.startswith(('disabled', 'unavailable', 'paused'))
+    return ('pdf' not in coverage or 'openai' not in coverage
+            or coverage.get('website', {}).get('status') != 'finished'
+            or waiting and websearch.state() == 'enabled')
+
+
+def backfill_once(**kwargs):
+    with db() as c:
+        get_keywords(c)
+        jobs = c.execute('SELECT term, keyword, coverage FROM jobs ORDER BY created').fetchall()
+    for term, keyword, coverage in jobs:
+        coverage = json.loads(coverage)
+        if needs_work(coverage):
+            beat('backfill', 'running', 'keyword backfill')
+            run_backfill(term, json.loads(keyword), coverage, **kwargs)
+
+
+def run(name):
+    while True:
+        try:
+            if name == 'monitor':
+                monitor_once()
+                wait = seconds('PULSE_SECONDS', 900, 300)
+            elif name == 'scanner':
+                done = scan_once()
+                t = datetime.now(TZ)
+                wait = max(30, (next_run(t, done) - t).total_seconds())
+            else:
+                backfill_once()
+                wait = seconds('BACKFILL_SECONDS', 120, 30)
+            state, detail = 'idle', ''
+        except Exception as exc:
+            logging.exception('%s cycle failed', name)
+            wait, state, detail = 300, 'error', type(exc).__name__
+        until = datetime.now(TZ) + timedelta(seconds=wait)
+        while (left := (until - datetime.now(TZ)).total_seconds()) > 0:
+            beat(name, state, detail or 'next run ' + until.strftime('%H:%M'))
+            time.sleep(min(60, left))
+
+
+if __name__ == '__main__':
+    logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
+    if len(sys.argv) != 2 or sys.argv[1] not in ('monitor', 'scanner', 'backfill'):
+        sys.exit('usage: python workers.py monitor|scanner|backfill')
+    run(sys.argv[1])

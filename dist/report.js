@@ -31,7 +31,7 @@ function makePDF(preview){
  line(name,67,24,navy,true)
  rows.slice((p-1)*3,p*3).forEach(([s,d,h,b,u],i)=>{
  let y=114+332*i,url=new URL(u).href
- box(64,y,712,2,accent);line(outlet(s)+'    /    '+stamp([s,d]),y+34,17,muted,true)
+ box(64,y,712,2,accent);line(publisher(rows[(p-1)*3+i])+'    /    '+stamp(rows[(p-1)*3+i]),y+34,17,muted,true)
  wrap(h,y+78,25,2,true);wrap(b,y+151,18,3)
  line(t('Open original source','فتح المصدر الأصلي'),y+275,17,navy,true)
  links.push([y+244,url])
@@ -45,4 +45,4 @@ function makePDF(preview){
  doc.save('Kuwait-Pulse-'+day.replaceAll('/','-')+'.pdf')
  S.reports.unshift({title:name,org,day,accent,qr,urls:selected.slice()});S.reports=S.reports.slice(0,20);render()
 }
-render();sync().then(()=>{if(local)render()});setInterval(sync,60000)
+render();sync();setInterval(sync,60000)

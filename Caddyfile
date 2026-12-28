@@ -1,0 +1,50 @@
+# Railpack's static-site Caddyfile plus a same-origin /api proxy to the backend service.
+{
+	admin off
+	persist_config off
+	auto_https off
+
+	log {
+		format json
+	}
+
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+:{$PORT:80} {
+	log {
+		format json
+	}
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'"
+		-Server
+	}
+
+	# Set BACKEND_URL to the backend's private address. Without it the site stays in archive mode.
+	handle /api/* {
+		reverse_proxy {$BACKEND_URL:http://127.0.0.1:9}
+	}
+
+	handle /health {
+		respond 200
+	}
+
+	handle {
+		root * {{.StaticFileRoot}}
+		file_server {
+			hide .git
+			hide .env*
+		}
+		encode {
+			gzip
+			zstd
+		}
+		try_files {path} {path}.html {path}/index.html
+	}
+}

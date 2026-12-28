@@ -1,5 +1,5 @@
-const sources=['Kuwait Times','Al Seyassah','KUNA','Arab Times','Al Rai','Al Qabas','Al Anbaa','Al Jarida','Al Nahar','Al Wasat']
-const arabic=['كويت تايمز','السياسة','كونا','عرب تايمز','الراي','القبس','الأنباء','الجريدة','النهار','الوسط']
+const sources=['Kuwait Times','Al Seyassah','KUNA','Arab Times','Al Rai','Al Qabas','Al Anbaa','Al Jarida','Al Nahar','Al Wasat','Web']
+const arabic=['كويت تايمز','السياسة','كونا','عرب تايمز','الراي','القبس','الأنباء','الجريدة','النهار','الوسط','الويب']
 const archive=[
 [0,'2026-12-27T12:29','Kuwait institutes explore food security partnership','PAAET and the Kuwait Institute for Scientific Research discussed cooperation on food security and a proposed institute.','https://kuwaittimes.com/article/56246/kuwait/paaet-kisr-discuss-food-security-cooperation-and-new-institute/'],
 [1,'2026-12-27T11:19','تعاون بحثي كويتي لدعم الأمن الغذائي','ناقشت هيئة التعليم التطبيقي ومعهد الكويت للأبحاث العلمية فرص التعاون في مجال الأمن الغذائي والاستدامة.','https://alseyassah.com/article/477349/التطبيقي-والأبحاث-يبحثان-تعزيز-التعاون-لدعم-الأمن-الغذائي-والاستدامة/'],

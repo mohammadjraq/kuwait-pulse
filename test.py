@@ -1,26 +1,278 @@
-import os,tempfile,unittest
+import io, json, os, subprocess, sys, tempfile, unittest, shutil, socket
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest import mock
+import httpx, fitz
 from fastapi.testclient import TestClient
-import backend as b
-from clip import norm,find
-from scan import next_scan,datetime,TZ
+import backend, sources, store, websearch, workers
+from clip import norm as clip_norm, find
+from matching import matches, norm
+from scan import next_scan, TZ
 
-class Checks(unittest.TestCase):
-    def test_schedule(self):
-        for hour,minute,expected in [(0,0,'00:05'),(1,59,'02:00'),(2,0,'02:10'),(4,0,'04:15'),(6,0,'06:30'),(12,0,'13:00'),(23,55,'00:00')]:
-            self.assertEqual(next_scan(datetime(2026,12,28,hour,minute,tzinfo=TZ)).strftime('%H:%M'),expected)
-    def test_variants(self):
-        self.assertEqual(norm('إلهيئـة_العامّه'),norm('الهيئة العامة'))
-        self.assertTrue(list(find([[0]*4+[s] for s in ['Food','security,']],'food security')))
-    def test_rss(self):
-        with tempfile.TemporaryDirectory() as d:
-            os.environ['PULSE_DB']=d+'/test.db'
-            blob=b'<rss><channel><item><title>TEST ONLY</title><link>https://kuwaittimes.com/test</link><pubDate>Sun, 27 Dec 2026 12:29:00 +0300</pubDate></item></channel></rss>'
-            for _ in range(2):b.ingest(0,blob)
-            client=TestClient(b.app)
-            self.assertEqual(len(client.get('/api/news').json()['articles']),1)
-            self.assertEqual(client.get('/desk/').status_code,200)
-            self.assertEqual(client.get('/api/editions').json(),[])
-            with self.assertRaises(ValueError):b.parse(1,blob)
-            with self.assertRaises(ValueError):b.parse(0,b'<rss/>')
-            del os.environ['PULSE_DB']
-if __name__=='__main__':unittest.main()
+TOKEN = 'test-token-' + 'x' * 32
+AUTH = {'Authorization': 'Bearer ' + TOKEN}
+TODAY = datetime.now(TZ).date()
+
+
+def feed(domain, title):
+    stamp = datetime.now(TZ).strftime('%a, %d %b %Y %H:%M:%S +0300')
+    return (f'<rss><channel><item><title>{title}</title><link>https://{domain}/a</link>'
+            f'<pubDate>{stamp}</pubDate></item></channel></rss>').encode()
+
+
+def page(title, text, date=True):
+    stamp = f'<meta property="article:published_time" content="{TODAY}T08:00:00+03:00">' if date else ''
+    return f'<html><head><meta property="og:title" content="{title}">{stamp}</head><body><p>{text}</p></body></html>'.encode()
+
+
+class Isolated(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        env = {'PULSE_DB': str(self.dir / 'test.db'), 'PULSE_CACHE': str(self.dir / 'cache'), 'ADMIN_TOKEN': TOKEN,
+               'OPENAI_SEARCH_ENABLED': 'false', 'OPENAI_API_KEY': '', 'PULSE_DISABLED_SOURCES': ''}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = TestClient(backend.app)
+
+
+class Api(Isolated):
+    def test_every_api_route_needs_the_key(self):
+        for method, path in [('get', '/api/news'), ('get', '/api/keywords'), ('put', '/api/keywords'),
+                             ('post', '/api/search'), ('get', '/api/scan'), ('get', '/api/workers')]:
+            self.assertEqual(getattr(self.client, method)(path).status_code, 401, path)
+            self.assertEqual(getattr(self.client, method)(path, headers={'Authorization': 'Bearer no'}).status_code, 401)
+        with mock.patch.dict(os.environ, {'ADMIN_TOKEN': 'short'}):
+            self.assertEqual(self.client.get('/api/news', headers={'Authorization': 'Bearer short'}).status_code, 503)
+
+    def test_health_site_and_status(self):
+        self.assertEqual(self.client.get('/health').json(), {'status': 'ok', 'workers_alive': False})
+        for name in backend.WORKERS:
+            store.beat(name, 'idle')
+        self.assertTrue(self.client.get('/health').json()['workers_alive'])
+        self.assertTrue(self.client.get('/api/workers', headers=AUTH).json()['scanner']['alive'])
+        self.assertIn('Kuwait Pulse', self.client.get('/').text)
+        self.assertEqual(self.client.get('/desk/').status_code, 200)
+
+    def test_keywords_persist_and_queue_backfill_once(self):
+        first = self.client.get('/api/keywords', headers=AUTH).json()
+        keys = first['keys'] + [store.keyword('airport')]
+        saved = self.client.put('/api/keywords', headers=AUTH, json={'revision': 0, 'keys': keys})
+        self.assertEqual(saved.json(), {'revision': 1})
+        self.assertEqual(self.client.put('/api/keywords', headers=AUTH, json={'revision': 0, 'keys': []}).status_code, 409)
+        with store.db() as c:  # a fresh connection reads what was written
+            self.assertEqual(store.get_keywords(c)[1][-1]['v'], 'airport')
+            jobs = c.execute('SELECT count(*) FROM jobs').fetchone()[0]
+        self.client.put('/api/keywords', headers=AUTH, json={'revision': 1, 'keys': keys})
+        with store.db() as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM jobs').fetchone()[0], jobs)
+
+    def test_rss_to_feed_without_duplicates(self):
+        data = {url: feed(sources.urlsplit(url).netloc, 'Food security TEST ONLY') for url in sources.RSS.values()}
+        for _ in range(2):
+            workers.poll_rss(data.__getitem__)
+        body = self.client.get('/api/news', headers=AUTH).json()
+        self.assertEqual(len(body['articles']), len(sources.RSS))
+        self.assertEqual(body['articles'][0][5], ['Food security'])
+        self.assertIn('RSS retrieved', body['health']['0']['status'])
+        with self.assertRaises(ValueError):
+            sources.parse_rss(1, feed('kuwaittimes.com', 'x'))
+
+    def test_pdf_matches_show_a_short_excerpt(self):
+        with store.db() as c:
+            body = 'filler ' * 60 + 'new food security plan ' + 'filler ' * 60
+            store.save_page(c, 0, '2026-12-28T00:00', 'PDF page 1', '', 'https://kuwaittimes.com/x.pdf#page=1', 'pdf', body)
+        text = self.client.get('/api/news', headers=AUTH).json()['articles'][0][3]
+        self.assertIn('food security', text)
+        self.assertLess(len(text.split()), 35)
+
+    def test_canonical_url_dedup(self):
+        with store.db() as c:
+            for url in ['https://alseyassah.com/article/1/الأمن/', 'https://www.alseyassah.com/article/1/%D8%A7%D9%84%D8%A3%D9%85%D9%86?utm_source=x']:
+                store.save_page(c, 1, '2026-12-28T10:00', 'الأمن الغذائي', '', url, 'rss')
+            self.assertEqual(c.execute('SELECT count(*) FROM pages').fetchone()[0], 1)
+
+
+class Matching(unittest.TestCase):
+    def test_variants_and_clip(self):
+        self.assertEqual(clip_norm('إلهيئـة_العامّه'), clip_norm('الهيئة العامة'))
+        self.assertTrue(list(find([[0] * 4 + [s] for s in ['Food', 'security,']], 'food security')))
+
+    @unittest.skipUnless(shutil.which('node'), 'node not installed')
+    def test_python_matches_javascript(self):
+        cases = [[text, k] for text in ['الغـذاء_والتغذيه', 'PAFNKWT', 'PAFN.', 'FOOD-security now', 'أمنٌ غذائي', 'sports PAFN', 'x_PAFN']
+                 for k in [{'v': 'PAFN'}, {'v': 'PAFN', 'mode': 1}, {'v': 'الغذاء والتغذية'}, {'v': 'Food security'},
+                           {'v': 'امن غذائي'}, {'v': 'PAFN', 'exclude': 'sports'}, {'v': 'zz', 'aliases': 'PAFN، x'}]]
+        js = json.loads(subprocess.run(['node', 'test.cjs', 'match'], input=json.dumps(cases), capture_output=True,
+                                       text=True, check=True).stdout)
+        py = [matches(0, '', text, {**store.keyword(''), **k}, norm(' ' + text)) for text, k in cases]
+        self.assertEqual(py, js)
+
+
+class OpenAI(Isolated):
+    def mock_client(self, urls, status=200):
+        self.requests = []
+
+        def handle(request):
+            self.requests.append(request)
+            if status != 200:
+                return httpx.Response(status, text='Incorrect API key sk-secret-value')
+            return httpx.Response(200, json={'output': [
+                {'type': 'web_search_call', 'action': {'type': 'search', 'sources': [{'url': u} for u in urls[:-1]]}},
+                {'type': 'message', 'content': [{'type': 'output_text', 'text': json.dumps(
+                    {'equivalents': ['الأمن الغذائي'], 'urls': urls})}]}], 'usage': {'input_tokens': 5, 'output_tokens': 2}})
+        return httpx.Client(transport=httpx.MockTransport(handle))
+
+    def enabled(self):
+        return mock.patch.dict(os.environ, {'OPENAI_SEARCH_ENABLED': 'true', 'OPENAI_API_KEY': 'sk-test-not-real'})
+
+    def test_disabled_until_approved(self):
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'sk-test-not-real'}):
+            client = self.mock_client(['https://a.example/x'])
+            result = websearch.search(store.keyword('Food security'), 30, 'test', client=client)
+            self.assertIn('awaiting approval', result['status'])
+            self.assertEqual(self.requests, [])
+            self.assertEqual(self.client.post('/api/search', headers=AUTH, json={'term': 'PAFN'}).status_code, 403)
+
+    def test_only_dated_cited_matching_pages_are_stored(self):
+        pages = {'https://a.example/ok': page('Arabic title', 'تقرير عن الأمن الغذائي في الكويت'),
+                 'https://a.example/undated': page('Food security', 'food security', date=False),
+                 'https://a.example/unrelated': page('Football', 'match report'),
+                 'https://a.example/invented': page('Food security', 'food security')}
+        client = self.mock_client(list(pages))  # the last URL is not among the tool's sources
+        with self.enabled():
+            result = websearch.search(store.keyword('Food security'), 30, 'test', client=client,
+                                      fetcher=lambda url, *a: pages[url])
+            body = self.client.get('/api/news', headers=AUTH)
+        self.assertEqual((result['stored'], result['undated'], result['rejected']), (1, 1, 1))
+        self.assertEqual([a[4] for a in body.json()['articles']], ['https://a.example/ok'])
+        self.assertNotIn('sk-test', body.text)
+        sent = json.loads(self.requests[0].content)
+        self.assertEqual(sent['tools'][0]['type'], 'web_search')
+        self.assertEqual((sent['max_tool_calls'], sent['store']), (4, False))
+
+    def test_limits_and_errors_do_not_leak(self):
+        with self.enabled(), mock.patch.dict(os.environ, {'OPENAI_DAILY_LIMIT': '1'}):
+            client = self.mock_client(['https://a.example/x'], status=401)
+            first = websearch.search(store.keyword('PAFN'), 30, 'test', client=client)
+            second = websearch.search(store.keyword('PAFN'), 30, 'test', client=client)
+        self.assertEqual(first['status'], 'failed: HTTP 401')
+        self.assertIn('limit', second['status'])
+        self.assertEqual(len(self.requests), 1)
+        with store.db() as c:
+            self.assertNotIn('sk-', str(c.execute('SELECT * FROM calls').fetchall()))
+
+
+class Sources(Isolated):
+    def test_private_addresses_are_refused(self):
+        for url in ['http://example.com', 'https://127.0.0.1/', 'https://10.0.0.1/x', 'https://[::1]/', 'https://169.254.169.254/']:
+            with self.assertRaises(ValueError, msg=url):
+                sources.public_address(url)
+
+    def test_only_listed_pdf_links_are_returned(self):
+        listed = f'<a href="/pdf/{TODAY:%Y/%m/%d}/raimedia-{TODAY:%Y%m%d}-1.pdf?ts=1">today</a>'.encode()
+        self.assertEqual(list(sources.pdf_links(4, TODAY - timedelta(days=30), lambda *a: listed)), [TODAY])
+
+    def test_backfill_channels_are_independent_and_report_gaps(self):
+        article = 'https://alseyassah.com/article/1/x'
+
+        def fetcher(url, *args):
+            if 'sitemaps' in url and 'alseyassah' in url:
+                return (f'<urlset><url><loc>{article}</loc><lastmod>{TODAY}T01:00:00+03:00</lastmod></url></urlset>').encode()
+            if url == article:
+                return page('تقرير', 'الأمن الغذائي')
+            raise ValueError('HTTP 403')
+        keyword = store.keyword('الأمن الغذائي')
+        with store.db() as c:
+            store.get_keywords(c)
+        result = workers.run_backfill(norm(keyword['v']), keyword, {}, fetcher=fetcher, pause=0)
+        self.assertIn('searched', result['website']['sources']['Al Seyassah'])
+        self.assertIn('failed', result['website']['sources']['Arab Times'])
+        self.assertIn('unavailable', result['pdf']['sources']['Al Qabas'])
+        self.assertIn('failed', result['pdf']['sources']['Al Rai'])
+        self.assertIn('awaiting approval', result['openai']['status'])
+        self.assertFalse(workers.needs_work(result))
+        self.assertEqual(len(self.client.get('/api/news', headers=AUTH).json()['articles']), 1)
+
+
+class Schedule(unittest.TestCase):
+    def test_original_schedule(self):
+        for hour, minute, expected in [(0, 0, '00:05'), (1, 59, '02:00'), (2, 0, '02:10'), (4, 0, '04:15'),
+                                       (6, 0, '06:30'), (12, 0, '13:00'), (23, 55, '00:00')]:
+            self.assertEqual(next_scan(datetime(2026, 12, 28, hour, minute, tzinfo=TZ)).strftime('%H:%M'), expected)
+
+    def test_worker_schedule(self):
+        at = lambda h, m: datetime(2026, 12, 28, h, m, tzinfo=TZ)
+        self.assertEqual(workers.next_run(at(0, 7), False).strftime('%H:%M'), '00:10')
+        self.assertEqual(workers.next_run(at(2, 1), False).strftime('%H:%M'), '02:10')
+        self.assertEqual(workers.next_run(at(3, 0), True).strftime('%H:%M'), '04:00')
+        self.assertEqual(workers.next_run(at(23, 30), True).strftime('%d %H:%M'), '29 00:00')
+
+
+def scanned_pdf(path, pages):
+    """Image-only pages, so any recognised word came from OCR."""
+    out = fitz.open()
+    for html in pages:
+        source = fitz.open()
+        p = source.new_page()
+        p.insert_htmlbox(fitz.Rect(40, 40, 555, 800), html)
+        pix = p.get_pixmap(dpi=170)
+        out.new_page().insert_image(out[-1].rect, pixmap=pix)
+    out.save(path)
+
+
+class Editions(Isolated):
+    def test_same_issue_is_not_processed_twice(self):
+        calls = []
+
+        def fetcher(url, *a):
+            calls.append(url)
+            return b'%PDF same bytes'
+
+        def fake(path, day, cache):
+            calls.append('ocr')
+            folder = Path(cache) / 'p'
+            folder.mkdir()
+            (folder / '1.json').write_text(json.dumps(dict(native=[[0, 0, 0, 0, 'PAFN']], ocr=[])))
+            return dict(day=str(day), cache=str(folder), pages=1, passed=1, complete=True, review=[])
+        with mock.patch('scan.process', fake):
+            for url in ['https://a/1.pdf?ts=1', 'https://a/1.pdf?ts=1', 'https://a/1.pdf?ts=2']:
+                self.assertEqual(workers.edition(0, TODAY, url, fetcher), 'complete')
+        self.assertEqual(calls.count('ocr'), 1)
+        rows = self.client.get('/api/scan', headers=AUTH).json()['editions']
+        self.assertEqual({r['status'] for r in rows}, {'complete'})
+        self.assertEqual(len(calls), 3)  # two downloads, one OCR run
+
+    def test_cache_cleanup(self):
+        root = workers.cache_dir()
+        root.mkdir(parents=True)
+        old = root / 'old.pdf'
+        old.write_bytes(b'x')
+        os.utime(old, (0, 0))
+        (root / 'new.pdf').write_bytes(b'x')
+        workers.cleanup()
+        self.assertEqual([p.name for p in root.glob('*.pdf')], ['new.pdf'])
+
+
+@unittest.skipUnless(shutil.which('tesseract'), 'tesseract not installed (runs in the Docker image)')
+class Ocr(Isolated):
+    def test_arabic_and_english_ocr_reach_the_feed_once(self):
+        words = 'the ministry said that new plans for the national food security program were approved this week ' * 2
+        arabic = 'أعلنت الهيئة العامة للغذاء والتغذية عن خطة جديدة لدعم الأمن الغذائي في الكويت خلال العام الحالي ' * 2
+        path = self.dir / 'scan.pdf'
+        scanned_pdf(path, [f'<p style="font-size:18px">{words}</p>', f'<p dir="rtl" style="font-size:20px">{arabic}</p>'])
+        from scan import read_page
+        folder = self.dir / 'pages'
+        folder.mkdir()
+        for i in range(2):
+            read_page((path, i, folder))
+        workers.index_edition(7, TODAY, 'https://www.aljarida.com/x.pdf', folder, 2)
+        found = {a[4][-7:]: a[5] for a in self.client.get('/api/news', headers=AUTH).json()['articles']}
+        self.assertIn('Food security', found['#page=1'])
+        self.assertIn('الأمن الغذائي', found['#page=2'])
+
+
+if __name__ == '__main__':
+    unittest.main()
