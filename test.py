@@ -70,11 +70,11 @@ class Api(Isolated):
             self.assertEqual(c.execute('SELECT count(*) FROM jobs').fetchone()[0], jobs)
 
     def test_rss_to_feed_without_duplicates(self):
-        data = {url: feed(sources.urlsplit(url).netloc, 'Food security TEST ONLY') for url in sources.RSS.values()}
+        data = {url: feed(sources.urlsplit(url).netloc, 'Food security TEST ONLY') for url in [*sources.RSS.values(), *(u for _, u in sources.MORE_RSS)]}
         for _ in range(2):
             workers.poll_rss(data.__getitem__)
         body = self.client.get('/api/news', headers=AUTH).json()
-        self.assertEqual(len(body['articles']), len(sources.RSS))
+        self.assertEqual(len(body['articles']), len(sources.RSS))  # both Al Anbaa feeds list the same link
         self.assertEqual(body['articles'][0][5], ['Food security'])
         self.assertIn('RSS retrieved', body['health']['0']['status'])
         with self.assertRaises(ValueError):
@@ -175,6 +175,29 @@ class Sources(Isolated):
         listed = f'<a href="/pdf/{TODAY:%Y/%m/%d}/raimedia-{TODAY:%Y%m%d}-1.pdf?ts=1">today</a>'.encode()
         self.assertEqual(list(sources.pdf_links(4, TODAY - timedelta(days=30), lambda *a: listed)), [TODAY])
 
+    def test_refusing_publisher_is_left_alone(self):
+        listing = '<urlset>' + ''.join(f'<url><loc>https://www.aljarida.com/article/{n}</loc><lastmod>{TODAY}T01:00:00+03:00</lastmod></url>'
+                                       for n in range(20)) + '</urlset>'
+        calls = []
+
+        def fetcher(url, *args):
+            calls.append(url)
+            if 'sitemaps' in url:
+                return listing.encode()
+            raise ValueError('HTTP 403')
+        self.assertTrue(workers.poll_website(7, TODAY, 60, fetcher, pause=0)['blocked'])
+        self.assertEqual(sum('/article/' in u for u in calls), 5)
+        count = len(calls)
+        self.assertTrue(workers.poll_website(7, TODAY, 60, fetcher, pause=0)['blocked'])
+        self.assertEqual(len(calls), count)
+
+    def test_al_wasat_article_is_read_from_its_own_markup(self):
+        data = (f'<span id="ctl00_ContentPlaceHolder1_lblTitle" class="x">محليات / الأمن الغذائي</span>'
+                f'<span id="ctl00_ContentPlaceHolder1_lblDate"><font>{TODAY:%d/%m/%Y} 01:00</font></span>'
+                '<td><div id="cont" class="Articlebody"><div><span>سلامة الغذاء</span></div></div></td>').encode('cp1256')
+        article = sources.read_wasat(data)
+        self.assertEqual((article['published'].date(), article['body']), (TODAY, 'سلامة الغذاء'))
+
     def test_backfill_channels_are_independent_and_report_gaps(self):
         article = 'https://alseyassah.com/article/1/x'
 
@@ -189,11 +212,12 @@ class Sources(Isolated):
             store.get_keywords(c)
         result = workers.run_backfill(norm(keyword['v']), keyword, {}, fetcher=fetcher, pause=0)
         self.assertIn('searched', result['website']['sources']['Al Seyassah'])
-        self.assertIn('failed', result['website']['sources']['Arab Times'])
+        self.assertIn('unavailable', result['website']['sources']['Arab Times'])
         self.assertIn('unavailable', result['pdf']['sources']['Al Qabas'])
         self.assertIn('failed', result['pdf']['sources']['Al Rai'])
         self.assertIn('awaiting approval', result['openai']['status'])
         self.assertFalse(workers.needs_work(result))
+        self.assertTrue(workers.needs_work({**result, 'website': {'status': 'finished'}}))  # sources added since
         self.assertEqual(len(self.client.get('/api/news', headers=AUTH).json()['articles']), 1)
 
 

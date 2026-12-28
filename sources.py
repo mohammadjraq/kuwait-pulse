@@ -17,19 +17,27 @@ DOMAINS = {'kuwaittimes.com': 0, 'alseyassah.com': 1, 'kuna.net.kw': 2, 'arabtim
            'alqabas.com': 5, 'alanba.com.kw': 6, 'aljarida.com': 7, 'annaharkw.com': 8, 'alwasat.com.kw': 9}
 RSS = {0: 'https://kuwaittimes.com/rssFeed/0', 1: 'https://alseyassah.com/rssFeed/0/',
        3: 'https://www.arabtimesonline.com/rssFeed/0/', 6: 'https://www.alanba.com.kw/rss/kuwait-news'}
+MORE_RSS = [(6, 'https://www.alanba.com.kw/rss/economy-news')]
 # Publishers with monthly sitemaps, which make real 30-day website backfill possible.
-SITEMAPS = {1: 'https://alseyassah.com/sitemaps/{y}/{m}/sitemap_0.xml',
-            3: 'https://www.arabtimesonline.com/sitemaps/{y}/{m}/sitemap_0.xml'}
+SITEMAPS = {0: 'https://kuwaittimes.com/sitemaps/{y}/{m}/sitemap_0.xml',
+            1: 'https://alseyassah.com/sitemaps/{y}/{m}/sitemap_0.xml',
+            3: 'https://www.arabtimesonline.com/sitemaps/{y}/{m}/sitemap_0.xml',
+            4: 'https://www.alraimedia.com/sitemaps/{y}/{m}/sitemap_0.xml',
+            7: 'https://www.aljarida.com/sitemaps/{y}/{m}/sitemap_0.xml'}
+# No sitemap of articles: read what the front and section pages currently link to.
+LISTINGS = {9: 'https://alwasat.com.kw/'}
+WEBSITES = sorted(set(SITEMAPS) | set(LISTINGS))
+BLOCKED = 'Publisher blocks automated access'
 PDF_INDEX = {0: 'https://kuwaittimes.com/archive-pdf', 4: 'https://www.alraimedia.com/newspaper/pdf',
              7: 'https://www.aljarida.com/'}
 UNAVAILABLE = {
-    'website': {2: 'No verified feed or archive', 4: 'No verified feed or sitemap', 5: 'No verified feed (account site)',
-                7: 'No verified feed or sitemap', 8: 'Publisher blocks automated access', 9: 'No verified feed'},
+    'website': {2: 'News loads only through an interface its robots.txt disallows',
+                5: 'Article text is not in the page without an account', 8: BLOCKED},
     'pdf': {1: 'No downloadable edition link found', 2: 'Wire service, no newspaper', 3: 'No downloadable edition link found',
             5: 'Subscription required', 6: 'Publisher blocks automated access', 8: 'Publisher blocks automated access',
             9: 'No discovery path'},
 }
-LIMITED = {'website': {0: 'RSS holds only recent items; no 30-day web archive', 6: 'RSS holds only recent items'},
+LIMITED = {'website': {6: 'RSS holds only recent items', 9: 'Only articles currently linked from its pages; no 30-day archive'},
            'pdf': {4: 'Only the current issue is listed', 7: 'Only the current issue is listed (past-issues page blocks bots)'}}
 AGENT = 'KuwaitPulsePilot/0.2'
 
@@ -153,6 +161,36 @@ def read_article(data):
     stripped = re.sub(r'<(script|style|nav|header|footer|aside)\b.*?</\1>', ' ', page, flags=re.S | re.I)
     body = ' '.join(filter(None, map(clean_text, re.findall(r'<p\b[^>]*>(.*?)</p>', stripped, re.S | re.I))))
     return dict(title=title, summary=summary, body=body[:40_000], published=stamp)
+
+
+def listing_urls(i, fetcher=fetch):
+    """(url, None) for articles linked from Al Wasat's front page and its section pages, newest id first."""
+    def read(url):
+        return fetcher(url, 3_000_000, 30).decode('cp1256', 'replace')
+    front = read(LISTINGS[i])
+    pages = [front]
+    for section in sorted(set(re.findall(r'href="(Category\.aspx\?catid=\d+)"', front)))[:25]:
+        try:
+            pages.append(read(urljoin(LISTINGS[i], section)))
+        except Exception:
+            pass  # one section failing must not hide the others
+    ids = {int(n) for page in pages for n in re.findall(r'ArticleDetail\.aspx\?id=(\d+)', page)}
+    if not ids:
+        raise ValueError('Empty or changed page format')
+    return [(urljoin(LISTINGS[i], f'ArticleDetail.aspx?id={n}'), None) for n in sorted(ids, reverse=True)]
+
+
+def read_wasat(data):
+    page = data.decode('cp1256', 'replace')
+
+    def label(name):
+        m = re.search(rf'id="ctl00_ContentPlaceHolder1_{name}"[^>]*>(.*?)</span>', page, re.S)
+        return clean_text(m[1]) if m else ''
+    when = re.search(r'(\d{1,2}/\d{1,2}/\d{4})(?:\s+(\d{1,2}:\d{2}))?', label('lblDate'))
+    stamp = datetime.strptime(f'{when[1]} {when[2] or "00:00"}', '%d/%m/%Y %H:%M').replace(tzinfo=TZ) if when else None
+    text = re.search(r'<div id="cont" class="Articlebody"[^>]*>(.*?)</td>', page, re.S)
+    body = clean_text(re.sub(r'<(script|style)\b.*?</\1>', ' ', text[1], flags=re.S | re.I)) if text else ''
+    return dict(title=label('lblTitle'), summary=body[:600], body=body[:40_000], published=stamp)
 
 
 def pdf_links(i, since, fetcher=fetch):
