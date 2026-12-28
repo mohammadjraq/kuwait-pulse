@@ -1,100 +1,148 @@
-"""Single-user pilot. Bind to loopback only. RSS collection is an explicit operator action."""
-from fastapi import FastAPI
+"""API for one owner. Every /api route needs ADMIN_TOKEN; only /health is public."""
+import hmac, json, os
+from datetime import datetime, timedelta
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
-import sqlite3, os, re, time, sys, html, json, logging, hashlib
-from email.utils import parsedate_to_datetime
-from pathlib import Path
-from urllib.parse import urlparse
-import xml.etree.ElementTree as XML
-import subprocess
-from scan import process, TZ, datetime, next_scan
+from pydantic import BaseModel, ConfigDict, Field
+import websearch
+from matching import norm
+from sources import NAMES, UNAVAILABLE, LIMITED, RSS, SITEMAPS, PDF_INDEX, disabled
+from store import TZ, db, get_keywords, set_keywords, matched_articles
 
-app=FastAPI(title='Kuwait Pulse pilot')
-app.mount('/desk',StaticFiles(directory='dist',html=True),name='desk')
-FEEDS={0:'https://kuwaittimes.com/rssFeed/0',1:'https://alseyassah.com/rssFeed/0/',3:'https://www.arabtimesonline.com/rssFeed/0/'}
-def db():
-    c=sqlite3.connect(os.getenv('PULSE_DB','pulse.db'),timeout=30)
-    c.executescript("""
-    CREATE TABLE IF NOT EXISTS articles(source INTEGER,published TEXT,title TEXT,summary TEXT,url TEXT PRIMARY KEY);
-    CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY,source INTEGER,checked TEXT,status TEXT,items INTEGER);
-    CREATE TABLE IF NOT EXISTS editions(digest TEXT PRIMARY KEY,day TEXT,url TEXT,report TEXT);
-    """)
-    return c
+app = FastAPI(title='Kuwait Pulse', docs_url=None, redoc_url=None, openapi_url=None)
+WORKERS = ('monitor', 'scanner', 'backfill')
 
-def read(url,limit=4_000_000):
-    return subprocess.run(['curl','-fsSL','--proto-redir','=https','--max-redirs','3','--max-time','60','--max-filesize',str(limit),
-                           '-A','KuwaitPulsePilot/0.1',url],check=True,stdout=subprocess.PIPE).stdout
 
-def parse(i,data):
-    if b'<!DOCTYPE' in data.upper():raise ValueError('Unsupported XML')
-    records=[]
-    for item in XML.fromstring(data).findall('./channel/item'):
-        url=(item.findtext('link') or '').strip()
-        if urlparse(url).scheme!='https' or urlparse(url).netloc!=urlparse(FEEDS[i]).netloc:continue
-        title=(item.findtext('title') or '').strip()
-        if not title:continue
-        stamp=parsedate_to_datetime(item.findtext('pubDate'))
-        if not stamp.tzinfo:raise ValueError('Unknown publication timezone')
-        body=html.unescape(re.sub('<[^>]+>',' ',item.findtext('description') or ''))
-        records.append((i,stamp.astimezone(TZ).strftime('%Y-%m-%dT%H:%M'),title,' '.join(body.split())[:600],url))
-    if not records:raise ValueError('Empty or changed RSS format')
-    return records
+def owner(authorization: str = Header('')):
+    token = os.getenv('ADMIN_TOKEN', '')
+    if len(token) < 24:
+        raise HTTPException(503, 'ADMIN_TOKEN is not configured (at least 24 characters)')
+    if not hmac.compare_digest(authorization.encode(), f'Bearer {token}'.encode()):
+        raise HTTPException(401, 'Access key required')
 
-def ingest(i,data):
-    rows=parse(i,data)
+
+api = [Depends(owner)]
+
+
+class Keyword(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    v: str = Field(max_length=80)
+    on: bool = True
+    mode: int = Field(0, ge=0, le=1)
+    source: int = Field(-1, ge=-1, le=10)
+    priority: int = Field(1, ge=0, le=2)
+    group: str = Field('', max_length=60)
+    exclude: str = Field('', max_length=300)
+    aliases: str = Field('', max_length=300)
+
+
+class Keywords(BaseModel):
+    revision: int
+    keys: list[Keyword] = Field(max_length=30)
+
+
+class Term(BaseModel):
+    term: str = Field(max_length=80)
+
+
+def worker_status(c):
+    rows = {r[0]: r for r in c.execute('SELECT name, beat, state, detail FROM workers')}
+    out = {}
+    for name in WORKERS:
+        _, beat_, state, detail = rows.get(name, (name, None, 'not started', ''))
+        # A long OCR or fetch step beats less often than the 60 s idle heartbeat.
+        limit = timedelta(seconds=int(os.getenv('WORKER_STALE_SECONDS', '900')))
+        alive = bool(beat_) and datetime.now(TZ) - datetime.fromisoformat(beat_) < limit
+        out[name] = dict(alive=alive, state=state, detail=detail, last_seen=beat_)
+    return out
+
+
+@app.get('/health')
+def health():
+    """Public liveness: database readable. Worker liveness is a flag, so a slow worker never fails a deploy."""
     with db() as c:
-        c.executemany('INSERT OR REPLACE INTO articles VALUES (?,?,?,?,?)',rows)
-    return len(rows)
-def poll():
-    for i,url in FEEDS.items():
-        n=0
-        try:
-            n=ingest(i,read(url))
-            status='RSS retrieved'
-        except Exception as exc:
-            logging.exception('Source %s',i)
-            status='Failed '+type(exc).__name__
-        stamp=datetime.now(TZ).isoformat(timespec='seconds')
-        with db() as c:c.execute('INSERT INTO attempts(source,checked,status,items) VALUES(?,?,?,?)',(i,stamp,status,n))
-        print(stamp,i,status,n,flush=True)
+        status = worker_status(c)
+    return dict(status='ok', workers_alive=all(w['alive'] for w in status.values()))
 
-@app.get('/api/news')
+
+@app.get('/api/workers', dependencies=api)
+def workers():
+    with db() as c:
+        return worker_status(c)
+
+
+@app.get('/api/keywords', dependencies=api)
+def read_keywords():
+    with db() as c:
+        revision, keys = get_keywords(c)
+    return dict(revision=revision, keys=keys)
+
+
+@app.put('/api/keywords', dependencies=api)
+def write_keywords(body: Keywords):
+    with db() as c:
+        revision = set_keywords(c, body.revision, [k.model_dump() for k in body.keys])
+    if revision is None:
+        raise HTTPException(409, 'Keywords changed elsewhere')
+    return dict(revision=revision)
+
+
+@app.get('/api/news', dependencies=api)
 def news():
     with db() as c:
-        rows=c.execute('SELECT * FROM articles ORDER BY published DESC LIMIT 2000').fetchall()
-        health={}
-        for i in FEEDS:
-            event=c.execute('SELECT checked,status,items FROM attempts WHERE source=? ORDER BY id DESC LIMIT 1',(i,)).fetchone()
-            if event:health[i]={'status':f'{event[1]} · {event[2]} · {event[0][:16]}'}
-        return dict(articles=rows,health=health)
-@app.get('/api/editions')
-def editions():
+        articles = matched_articles(c)
+        health_ = {}
+        for i in range(len(NAMES) - 1):
+            rows = c.execute('SELECT channel, status, items, checked FROM attempts WHERE id IN '
+                             '(SELECT max(id) FROM attempts WHERE source=? GROUP BY channel)', (i,)).fetchall()
+            parts = [f'{status} · {checked[:16]}' for _, status, _, checked in rows]
+            if not parts:
+                parts = ['disabled' if i in disabled() else
+                         'Waiting for first check' if i in RSS or i in SITEMAPS or i in PDF_INDEX else
+                         UNAVAILABLE['website'].get(i, 'Not available')]
+            health_[i] = dict(status=' | '.join(parts))
+    return dict(articles=articles, health=health_)
+
+
+@app.get('/api/scan', dependencies=api)
+def scan_results():
+    """Real edition runs, per-keyword backfill coverage and search usage."""
     with db() as c:
-        return [dict(url=url,**json.loads(report)) for url,report in c.execute('SELECT url,report FROM editions ORDER BY day DESC')]
-def edition(day):
-    data=read('https://kuwaittimes.com/archive-pdf/').decode()
-    url=f'https://kuwaittimes.com/uploads/pdf/{day:%Y/%m/%d}/kt_pdf-{day:%Y%m%d}-1.pdf'
-    if url not in data:raise ValueError('No matching issue in publisher archive')
-    payload=read(url,80_000_000)
-    digest=hashlib.sha256(payload).hexdigest()
-    Path('cache').mkdir(exist_ok=True)
-    path=Path('cache')/(digest+'.pdf')
-    if not path.exists():path.write_bytes(payload)
-    result=process(path,day)
-    with db() as c:c.execute('INSERT OR REPLACE INTO editions VALUES(?,?,?,?)',(digest,str(day),url,json.dumps(result)))
-    print(result,flush=True)
+        _, keys = get_keywords(c)
+        editions = [{**json.loads(r), 'source': s, 'day': d, 'url': u, 'status': st, 'updated': up}
+                    for u, s, d, st, up, r in c.execute(
+                        'SELECT url,source,day,status,updated,report FROM editions ORDER BY day DESC, source LIMIT 60')]
+        jobs = {t: json.loads(cov) for t, cov in c.execute('SELECT term, coverage FROM jobs')}
+        backfill = [dict(keyword=k['v'], **{n: jobs.get(norm(k['v']), {}).get(n, {'status': 'queued'})
+                                            for n in ('website', 'pdf', 'openai')}) for k in keys if k['on']]
+        return dict(editions=editions, backfill=backfill, workers=worker_status(c),
+                    openai=dict(state=websearch.state(), **websearch.usage(c)),
+                    pdf_sources={NAMES[i]: LIMITED['pdf'].get(i, 'monitored') for i in PDF_INDEX if i not in disabled()},
+                    pdf_unavailable={NAMES[i]: why for i, why in UNAVAILABLE['pdf'].items()},
+                    poll_seconds=60)
+
+
+@app.post('/api/search', dependencies=api)
+def search_now(body: Term):
+    """Manual paid search for one saved keyword. Subject to the same approval flag and limits."""
+    if websearch.state() != 'enabled':
+        raise HTTPException(403, websearch.state())
+    with db() as c:
+        _, keys = get_keywords(c)
+    k = next((k for k in keys if k['on'] and norm(k['v']) == norm(body.term)), None)
+    if not k:
+        raise HTTPException(404, 'Not an enabled keyword')
+    result = websearch.search(k, 30, 'manual')
+    if result['status'].startswith('paused'):
+        raise HTTPException(429, result['status'])
     return result
-if __name__=='__main__':
-    cmd=sys.argv[1]
-    if cmd=='once':poll()
-    elif cmd=='rss':
-        while True:
-            poll()
-            time.sleep(max(300,int(os.getenv('PULSE_SECONDS','900'))))
-    elif cmd=='scan':edition(datetime.fromisoformat(sys.argv[2]).date())
-    elif cmd=='night':
-        while True:
-            try:edition(datetime.now(TZ).date())
-            except Exception:logging.exception('Newspaper retry scheduled')
-            now=datetime.now(TZ)
-            time.sleep(max(1,(next_scan(now)-now).total_seconds()))
+
+
+@app.get('/desk')
+@app.get('/desk/')
+def old_address():
+    return RedirectResponse('/')
+
+
+app.mount('/', StaticFiles(directory=os.path.join(os.path.dirname(__file__), 'dist'), html=True), name='site')

@@ -17,9 +17,14 @@ def read_page(args):
     with fitz.open(path) as doc:
         page=doc[i]
         words=page.get_text('words')
+        # A rich Latin text layer needs no OCR. Arabic layers can be garbled, and the cover is always checked.
+        text=''.join(w[4] for w in words)
+        if i and len(words)>=int(os.getenv('OCR_SKIP_WORDS','150')) and len(re.findall('[A-Za-z]',text))>len(text)*.8:
+            target.write_text(json.dumps(dict(native=words,ocr=[],confidence=None,ok=True,dpi=None),ensure_ascii=False))
+            return True
         for dpi in (150,220):
             pix=page.get_pixmap(dpi=dpi,colorspace=fitz.csGRAY)
-            proc=subprocess.run(['tesseract','stdin','stdout','-l','eng+ara','--psm','3','tsv'],input=pix.tobytes('png'),capture_output=True,timeout=360,check=True,env={**os.environ,'OMP_THREAD_LIMIT':'1'})
+            proc=subprocess.run(['tesseract','stdin','stdout','-l','eng+ara','--psm','3','tsv'],input=pix.tobytes('png'),capture_output=True,timeout=360,check=True,env={'PATH':os.environ.get('PATH',''),'OMP_THREAD_LIMIT':'1'})
             tokens=[]
             if not proc.stdout.startswith(b'level'):raise RuntimeError(proc.stderr)
             for w in csv.DictReader(io.StringIO(proc.stdout.decode()),delimiter='\t',quoting=csv.QUOTE_NONE):
@@ -44,10 +49,13 @@ def process(path,day,cache='cache'):
         month='يناير فبراير مارس أبريل مايو يونيو يوليو أغسطس سبتمبر أكتوبر نوفمبر ديسمبر'.split()[day.month-1]
         ar_date=f'{day.day} {month} {day.year}'
         arabic=bool(re.search(rf'(?<![0-9]){ar_date}|{day.year} {month} *{day.day}(?![0-9])',cover[:180]))
-        if arabic:expected=re.search(r'صفحة +([0-9]+)',cover[:180]) or expected
-        if not arabic and day.strftime('%B %d, %Y').upper().replace(' 0',' ') not in cover.replace(' 0',' '):raise ValueError('Unverified cover date')
+        # Some Arabic mastheads sit late in extraction order but print "MONDAY 28 DECEMBER 2026".
+        masthead=f"{day:%A} {day.day} {day:%B} {day.year}".upper() in cover
+        if arabic or masthead:expected=re.search(r'صفحة *([0-9]+)',cover[:180] if arabic else cover) or expected
+        if not arabic and not masthead and day.strftime('%B %d, %Y').upper().replace(' 0',' ') not in cover.replace(' 0',' '):raise ValueError('Unverified cover date')
         n=len(doc)
-    with ProcessPoolExecutor(max_workers=5) as pool:
+    if n>int(os.getenv('OCR_MAX_PAGES','100')):raise ValueError('Too many pages')
+    with ProcessPoolExecutor(max_workers=int(os.getenv('OCR_WORKERS','2'))) as pool:
         flags=list(pool.map(read_page,[(path,i,folder) for i in range(n)]))
     recognized=' '.join(w[4] for w in json.loads((folder/'1.json').read_text())['ocr'])
     conflict=arabic and ar_date not in recognized
