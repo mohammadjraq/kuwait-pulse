@@ -9,13 +9,24 @@ function makePDF(preview){
  const rows=selected.map(u=>articles().find(a=>a[4]==u)).filter(Boolean)
  const doc=new jspdf.jsPDF({unit:'mm',format:'a4'}),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')
  canvas.width=1680;canvas.height=2376;ctx.scale(2,2)
- const navy='#0b1f33',muted='#4e6072',name=title.trim()||t('Media briefing','التقرير الإعلامي'),day=new Date().toLocaleDateString('en-GB',{timeZone:'Asia/Kuwait'})
+ const navy='#0b1f33',blue='#1256c4',muted='#4e6072',name=title.trim()||t('Media briefing','التقرير الإعلامي'),day=new Date().toLocaleDateString('en-GB',{timeZone:'Asia/Kuwait'})
  const box=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(x,y,w,h)}
  function line(str,y,size,c=navy,bold=false,x=64,w=712,rtl=S.ar){ctx.fillStyle=c;ctx.font=(bold?'bold ':'')+size+'px Arial, sans-serif';ctx.direction=rtl?'rtl':'ltr';ctx.textAlign=rtl?'right':'left';ctx.fillText(str,rtl?x+w:x,y,w)}
  function wrap(str,y,size,limit,bold=false){
  const rtl=/[\u0600-\u06ff]/.test(str);let parts=[],s='';ctx.font=(bold?'bold ':'')+size+'px Arial, sans-serif'
  for(const word of str.split(/\s+/)){if(s&&ctx.measureText(s+' '+word).width>704){parts.push(s);s=''}s+=(s?' ':'')+word}parts.push(s)
  parts.slice(0,limit).forEach((v,i)=>line(v+(i==limit-1&&parts.length>limit?'…':''),y+i*(size+9),size,bold?navy:muted,bold,64,712,rtl))}
+ // The original's address, printed left to right and cut to fit, styled so it reads as a link.
+ function source(url,y,rtl){
+ const x=rtl?176:64,w=600,label=t('Open original source','فتح المصدر الأصلي')+' ↗'
+ ctx.font='bold 18px Arial, sans-serif';const lw=Math.min(w,ctx.measureText(label).width)
+ line(label,y,18,blue,true,x,w);box(rtl?x+w-lw:x,y+4,lw,1.5,blue)
+ let shown=url;try{shown=decodeURI(url)}catch{}
+ shown=shown.replace(/^https?:\/\/(www\.)?/,'');ctx.font='14px Arial, sans-serif'
+ if(ctx.measureText(shown).width>w){while(ctx.measureText(shown+'…').width>w)shown=shown.slice(0,-1);shown+='…'}
+ line(shown,y+26,14,blue,false,rtl?x+w-ctx.measureText(shown).width:x,w,false)
+ return [x,y-22,w,56,url]
+ }
  const pages=1+Math.ceil(rows.length/3)
  for(let p=0;p<pages;p++){
  if(p)doc.addPage()
@@ -33,13 +44,12 @@ function makePDF(preview){
  let y=114+332*i,url=new URL(u).href
  box(64,y,712,2,accent);line(publisher(rows[(p-1)*3+i])+'    /    '+stamp(rows[(p-1)*3+i]),y+34,17,muted,true)
  wrap(h,y+78,25,2,true);wrap(b,y+151,18,3)
- line(t('Open original source','فتح المصدر الأصلي'),y+275,17,navy,true)
- links.push([y+244,url])
+ if(/^https?:/.test(url))links.push([64,y+50,712,70,url],source(url,y+268,S.ar))
  if(qr){const code=qrcode(0,'M');code.addData(url);code.make();const n=code.getModuleCount(),r=88/n;for(let j=0;j<n;j++)for(let k=0;k<n;k++)if(code.isDark(j,k))box((S.ar?64:688)+k*r,y+229+j*r,r+.15,r+.15,'black')}
  })}
  box(64,1120,712,1,'#cedae2');line('KUWAIT PULSE      /      '+day+'                                    '+(p+1)+' / '+pages,1155,15,muted,true)
- if(preview){if(!p)modal.innerHTML=btn('modal.close()',t('Close','إغلاق'),11);modal.insertAdjacentHTML('beforeend','<img style="width:100%;border:1px solid #ddd" src="'+canvas.toDataURL('image/jpeg',.85)+'">')}
- else{doc.addImage(canvas.toDataURL('image/jpeg',.96),'JPEG',0,0,210,297);links.forEach(([y,url])=>doc.link(16,y/4,178,14,{url}))}
+ if(preview){if(!p)modal.innerHTML=btn('modal.close()',t('Close','إغلاق'),11);modal.insertAdjacentHTML('beforeend','<div style="position:relative;direction:ltr"><img style="display:block;width:100%;border:1px solid #ddd" src="'+canvas.toDataURL('image/jpeg',.85)+'">'+links.map(([x,y,w,h,url])=>'<a target=_blank rel=noopener href="'+esc(url)+'" aria-label="'+t('Open original source','فتح المصدر الأصلي')+'" style="position:absolute;left:'+x/8.4+'%;top:'+y/11.88+'%;width:'+w/8.4+'%;height:'+h/11.88+'%"></a>').join('')+'</div>')}
+ else{doc.addImage(canvas.toDataURL('image/jpeg',.96),'JPEG',0,0,210,297);links.forEach(([x,y,w,h,url])=>doc.link(x/4,y/4,w/4,h/4,{url}))}
  }
  if(preview)return modal.showModal()
  doc.save('Kuwait-Pulse-'+day.replaceAll('/','-')+'.pdf')
