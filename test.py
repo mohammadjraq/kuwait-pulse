@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 import httpx, fitz
 from fastapi.testclient import TestClient
-import backend, social, sources, store, websearch, workers
+import backend, gdelt, social, sources, store, websearch, workers
 from clip import norm as clip_norm, find
 from matching import matches, norm
 from scan import next_scan, TZ
@@ -13,6 +13,7 @@ TOKEN = 'test-token-' + 'x' * 32
 # Tests never reach the social platforms with real keys.
 os.environ.pop('YOUTUBE_API_KEY', None)
 os.environ.pop('X_BEARER_TOKEN', None)
+os.environ['GDELT_SEARCH_ENABLED'] = 'false'
 AUTH = {'Authorization': 'Bearer ' + TOKEN}
 TODAY = datetime.now(TZ).date()
 
@@ -143,8 +144,8 @@ class OpenAI(Isolated):
         def web():
             return self.client.get('/api/news', headers=AUTH).json()['web']['state']
         self.assertEqual(web(), 'off')
-        with mock.patch.dict(os.environ, {'OPENAI_SEARCH_ENABLED': 'true'}):
-            self.assertEqual(web(), 'no key')
+        with mock.patch.dict(os.environ, {'GDELT_SEARCH_ENABLED': 'true'}):
+            self.assertEqual(web(), 'waiting')
         with self.enabled():
             self.assertEqual(web(), 'waiting')
             websearch.search(store.keyword('PAFN'), 30, 'test',
@@ -355,6 +356,43 @@ class Social(Isolated):
             body = self.feed()
         self.assertEqual(body.json()['social']['x']['detail'], 'failed HTTP 401')
         self.assertNotIn('secret', body.text)
+
+
+class FreeWeb(Isolated):
+    def client_for(self, urls, status=200):
+        self.requests = []
+
+        def handle(request):
+            self.requests.append(request)
+            return httpx.Response(status, json={'articles': [{'url': u} for u in urls]})
+        return httpx.Client(transport=httpx.MockTransport(handle))
+
+    def test_only_matching_dated_pages_are_stored_one_keyword_per_cycle(self):
+        with store.db() as c:
+            store.get_keywords(c)
+            store.set_keywords(c, 0, [store.keyword('الأمن الغذائي'), store.keyword('Food security'), store.keyword('PAFN')])
+        pages = {'https://a.example/ok': page('Plan', 'Kuwait food security plan'),
+                 'https://a.example/undated': page('Food security', 'food security', date=False),
+                 'https://a.example/other': page('Football', 'match report')}
+        client = self.client_for(list(pages))
+        with mock.patch.dict(os.environ, {'GDELT_SEARCH_ENABLED': 'true'}):
+            for _ in range(3):
+                gdelt.poll(client, fetcher=lambda url, *a: pages[url])
+            body = self.client.get('/api/news', headers=AUTH).json()
+        # The Arabic-only keyword is skipped, and each other keyword is searched once.
+        self.assertEqual([r.url.params['query'] for r in self.requests], ['"Food security" kuwait', 'PAFN kuwait'])
+        self.assertEqual([a[4] for a in body['articles']], ['https://a.example/ok'])
+        self.assertEqual(body['web']['state'], 'ok')
+
+    def test_a_refused_search_is_retried(self):
+        client = self.client_for([], status=429)
+        with mock.patch.dict(os.environ, {'GDELT_SEARCH_ENABLED': 'true'}):
+            gdelt.poll(client)
+            self.assertEqual(self.client.get('/api/news', headers=AUTH).json()['web']['state'], 'busy')
+            for _ in range(10):
+                gdelt.poll(client)
+        queries = [r.url.params['query'] for r in self.requests]
+        self.assertGreater(len(queries), len(set(queries)))
 
 
 @unittest.skipUnless(shutil.which('tesseract'), 'tesseract not installed (runs in the Docker image)')
