@@ -32,12 +32,14 @@ assert(cards().includes('class="feed-icon feed-website"'))
 S.ar=true
 assert(feedIcon(edition).includes('aria-label="النسخة الورقية"'))
 S.ar=false
-// server-verified matches in full text, live records, and newly arrived items first
+// server-verified matches in full text and live records, ordered newest first by the minute
 assert(matches([0,'','x','',  'u',['PAFN']],key('PAFN')))
 assert(!matches([0,'','x','','u',['PAFN']],{...key('PAFN'),on:false}))
 live=[[10,'2026-12-01T10:00','Old web item PAFN','','https://example.com/a',['PAFN'],'web']]
-fresh.add('https://example.com/a');assert.equal(articles()[0][4],'https://example.com/a')
-assert.equal(publisher(articles()[0]),'example.com')
+fresh.add('https://example.com/a');assert.notEqual(articles()[0][4],'https://example.com/a')
+assert.equal(publisher(live[0]),'example.com')
+live=[[0,'2027-01-01T10:01','later','','https://example.com/later',[],'rss'],[0,'2027-01-01T10:02','latest','','https://example.com/latest',[],'rss']]
+assert.deepEqual(Array.from(articles().slice(0,2),a=>a[2]),['latest','later'])
 live=[[1,archive[1][1],archive[1][2],'',encodeURI(archive[1][4]),[],'rss']]
 assert.equal(articles().length,archive.length)
 `,ctx)

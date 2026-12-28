@@ -336,7 +336,7 @@ def run(name):
         try:
             if name == 'monitor':
                 monitor_once()
-                wait = seconds('PULSE_SECONDS', 900, 300)
+                wait = seconds('PULSE_SECONDS', 300, 300)
             elif name == 'scanner':
                 done = scan_once()
                 t = datetime.now(TZ)

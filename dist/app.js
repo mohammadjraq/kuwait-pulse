@@ -22,9 +22,11 @@ function matches(a,k){
  return [k.v,...k.aliases.split(/[,،]/)].some(v=>norm(v)&&clean.includes(norm(v)))
 }
 const same=u=>{try{u=decodeURI(u)}catch{}return u.replace('://www.','://').replace(/\/$/,'')}
-function articles(){return [...new Map([...archive,...live].map(a=>[same(a[4]),a])).values()].sort((a,b)=>fresh.has(b[4])-fresh.has(a[4])||b[1].localeCompare(a[1]))}
+function articles(){return [...new Map([...archive,...live].map(a=>[same(a[4]),a])).values()].sort((a,b)=>b[1].localeCompare(a[1]))}
 function hits(){return articles().filter(a=>S.keys.some(k=>matches(a,k)))}
 function stamp(a){return new Date(a[1]+'+03:00').toLocaleString(t('en-GB','ar-KW'),{timeZone:'Asia/Kuwait',day:'numeric',month:'short',year:'numeric',...(a[6]=='pdf'?{}:{hour:'2-digit',minute:'2-digit',hour12:false})})}
+// Minutes since publication, shown for the last hour. PDF pages only carry a date.
+function ago(a){const m=Math.floor((Date.now()-new Date(a[1]+'+03:00'))/60000);return a[6]!='pdf'&&m>=0&&m<60?(m?t(m+' min ago','قبل '+m+' د'):t('just now','الآن'))+' · ':''}
 const publisher=a=>a[0]==10?new URL(a[4]).hostname.replace(/^www\./,''):outlet(a[0])
 function options(list,val){return list.map((x,i)=>'<option value="'+i+'" '+(i==val?'selected':'')+'>'+esc(x)+'</option>').join('')}
 function go(i){page=i;render();scrollTo(0,0)}
@@ -39,7 +41,7 @@ function home(){
  const news=hits()
  return '<div class="hero"><small class="row">'+icon(14)+statusText().toUpperCase()+'</small><h1>'+t('Keyword monitor','رصد الكلمات المفتاحية')+'</h1><p id="count">'+count()+'</p>'+btn('toggleRun()',S.run?t('Pause monitoring','إيقاف الرصد مؤقتاً'):t('Start monitoring','بدء الرصد'),S.run?13:12,'primary')+'</div><div class="grid"><section><div class="between"><div class="row"><h2>'+t('Keywords','الكلمات المفتاحية')+'</h2><span class="badge">'+S.keys.length+'</span></div>'+btn('allKeys()',S.keys.some(k=>k.on)?t('Pause all','إيقاف الكل'):t('Enable all','تفعيل الكل'),null,'link')+'</div>'+S.keys.map((k,i)=>'<div class="row keyword">'+icon(15)+'<input aria-label="'+t('Keyword','كلمة')+' '+(i+1)+'" placeholder="'+t('Enter keyword','أدخل كلمة')+'" value="'+esc(k.v)+'" oninput="S.keys['+i+'].v=this.value;refreshHome()" onchange="persist()" onkeydown="if(event.key===\'Enter\')this.blur()"><input class="switch" type=checkbox aria-label="'+t('Enabled','تفعيل')+'" '+(k.on?'checked':'')+' onchange="S.keys['+i+'].on=this.checked;render()">'+ib('edit('+i+')',8,t('Keyword settings','إعدادات الكلمة'))+ib('removeKey('+i+')',6,t('Delete','حذف'),'danger')+'</div><p class="found" id="found'+i+'">'+keyStatus(k)+'</p>').join('')+btn('addKey()',t('Add keyword','إضافة كلمة'),7,'add')+'</section><aside class="stack"><section><div class="between"><h2>'+t('Recent mentions','أحدث الإشارات')+'</h2>'+btn('go(1)',t('View feed','الأخبار'),null,'link')+'</div><div id="recent">'+recent(news)+'</div></section><section><div class="row"><span class="tile">'+icon(5)+'</span><h2>'+t('Midnight Scan','الرصد الليلي')+'</h2></div><p class="sp">'+scanSummary()+'</p>'+btn('go(5)',t('View scan status','عرض حالة الرصد'),null,'outline')+'</section></aside></div>'
 }
-function recent(news){return news.slice(0,3).map(a=>'<button class="mini" onclick="jump('+articles().indexOf(a)+')"><small>'+esc(publisher(a))+' · '+stamp(a)+'</small><div dir="auto">'+esc(a[2])+'</div></button>').join('')||empty()}
+function recent(news){return news.slice(0,3).map(a=>'<button class="mini" onclick="jump('+articles().indexOf(a)+')"><small>'+esc(publisher(a))+' · '+ago(a)+stamp(a)+'</small><div dir="auto">'+esc(a[2])+'</div></button>').join('')||empty()}
 function count(){return S.keys.filter(k=>k.on&&k.v.trim()).length+t(' enabled keywords  ·  ',' كلمات مفعلة  ·  ')+hits().length+t(' matching articles',' أخبار مطابقة')}
 // Saved to the server on change, not per keystroke, so half-typed words are never searched.
 function refreshHome(){$('#count').textContent=count();$('#recent').innerHTML=recent(hits());S.keys.forEach((k,i)=>{const line=$('#found'+i);if(line)line.innerHTML=keyStatus(k)})}
@@ -114,7 +116,7 @@ function feedIcon(a){
 function cards(){let rows=filtered()
  return '<div class="between"><b>'+rows.length+t(' results',' نتائج')+'</b>'+btn('selectAll()',t('Select all','تحديد الكل'),null,'link')+'</div>'+ (rows.map(a=>{
  let [s,d,h,p,url]=a,i=articles().indexOf(a)
- return '<article id=a'+i+'><div class="between"><div class="row"><input aria-label="Select" type=checkbox '+(selected.includes(url)?'checked':'')+' onchange="choose('+i+')"><span class="tile">'+sources[s].split(' ').map(w=>w[0]).join('')+'</span><b dir="auto">'+esc(publisher(a))+'</b>'+feedIcon(a)+(fresh.has(url)?'<span class="badge">'+t('New','جديد')+'</span>':'')+'</div>'+ib('bookmark('+i+')',10,t('Bookmark','حفظ'),S.saved.includes(url)?'primary':'')+'</div><h2 class="sp" dir=auto>'+highlight(h)+'</h2><p dir=auto>'+highlight(p)+'</p><footer class="between"><span>'+esc(publisher(a))+' · '+stamp(a)+'</span><a target=_blank rel=noopener href="'+esc(url)+'">'+t('Original','المصدر')+'</a></footer></article>'}).join('')||empty())
+ return '<article id=a'+i+'><div class="between"><div class="row"><input aria-label="Select" type=checkbox '+(selected.includes(url)?'checked':'')+' onchange="choose('+i+')"><span class="tile">'+sources[s].split(' ').map(w=>w[0]).join('')+'</span><b dir="auto">'+esc(publisher(a))+'</b>'+feedIcon(a)+(fresh.has(url)?'<span class="badge">'+t('New','جديد')+'</span>':'')+'</div>'+ib('bookmark('+i+')',10,t('Bookmark','حفظ'),S.saved.includes(url)?'primary':'')+'</div><h2 class="sp" dir=auto>'+highlight(h)+'</h2><p dir=auto>'+highlight(p)+'</p><footer class="between"><span>'+esc(publisher(a))+' · '+ago(a)+stamp(a)+'</span><a target=_blank rel=noopener href="'+esc(url)+'">'+t('Original','المصدر')+'</a></footer></article>'}).join('')||empty())
 }
 function redraw(){$('#cards').innerHTML=cards();updateBar()}
 function toggle(arr,url){if(arr.includes(url))arr.splice(arr.indexOf(url),1);else arr.push(url)}
@@ -178,5 +180,6 @@ async function sync(){
  const typing=document.activeElement?.matches('input,select,textarea')||modal.open
  if(link!=was&&!typing)render()
  else if(changed){if(page==1)redraw();else if(page==0&&!typing)render();else if(page==0)refreshHome();else if(!typing)render()}
+ else if(page==1&&!typing)redraw()
  else if(page==0)refreshHome()
 }
