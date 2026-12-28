@@ -106,8 +106,8 @@ function feedIcon(a){
  const [en,ar,shape]=feedIcons[type],label=t(en,ar)
  return '<span class="feed-icon feed-'+type+'" role="img" aria-label="'+label+'" title="'+label+'"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+shape+'</svg></span>'
 }
-function cards(){
- return (hits().map(a=>{
+function cards(){const rows=hits()
+ return '<b>'+rows.length+t(' results',' نتائج')+'</b>'+(rows.map(a=>{
  let [s,d,h,p,url]=a,i=articles().indexOf(a)
  return '<article id=a'+i+'><div class="between"><div class="row"><input aria-label="Select" type=checkbox '+(selected.includes(url)?'checked':'')+' onchange="choose('+i+')"><span class="tile">'+sources[s].split(' ').map(w=>w[0]).join('')+'</span><b dir="auto">'+esc(publisher(a))+'</b>'+feedIcon(a)+(fresh.has(url)?'<span class="badge">'+t('New','جديد')+'</span>':'')+'</div>'+ib('bookmark('+i+')',10,t('Bookmark','حفظ'),S.saved.includes(url)?'primary':'')+'</div><h2 class="sp" dir=auto>'+highlight(h)+'</h2><p dir=auto>'+highlight(p)+'</p><footer class="between"><span>'+esc(publisher(a))+' · '+ago(a)+stamp(a)+'</span><a target=_blank rel=noopener href="'+esc(url)+'">'+t('Original','المصدر')+'</a></footer></article>'}).join('')||empty())
 }
