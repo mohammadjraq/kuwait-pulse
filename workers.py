@@ -5,7 +5,7 @@ from pathlib import Path
 import websearch
 from clip import find
 from matching import matches, variants
-from sources import (RSS, SITEMAPS, PDF_INDEX, UNAVAILABLE, LIMITED, NAMES, disabled, fetch, parse_rss, sitemap_urls,
+from sources import (RSS, MORE_RSS, SITEMAPS, WEBSITES, BLOCKED, listing_urls, read_wasat, PDF_INDEX, UNAVAILABLE, LIMITED, NAMES, disabled, fetch, parse_rss, sitemap_urls,
                      read_article, pdf_links, local)
 from store import TZ, db, beat, attempt, save_page, get_keywords, now, canonical
 
@@ -21,7 +21,7 @@ def cache_dir():
 
 
 def poll_rss(fetcher=fetch):
-    for i, url in RSS.items():
+    for i, url in [*RSS.items(), *MORE_RSS]:
         if i in disabled():
             continue
         try:
@@ -35,41 +35,68 @@ def poll_rss(fetcher=fetch):
             attempt(i, 'rss', 'RSS failed: ' + type(exc).__name__)
 
 
-def poll_sitemap(i, since, limit, fetcher=fetch, pause=1.0, worker='monitor'):
-    """Fetch full text of listed articles not seen yet. Each article is fetched once."""
-    listed = sitemap_urls(i, since, fetcher)
+def recently_blocked(i):
+    """A publisher that turned us away is left alone for a day."""
+    with db() as c:
+        row = c.execute("SELECT status, checked FROM attempts WHERE source=? AND channel='website' ORDER BY id DESC LIMIT 1",
+                        (i,)).fetchone()
+    return bool(row and row[0] == BLOCKED
+                and datetime.fromisoformat(row[1]) > datetime.now(TZ) - timedelta(days=1))
+
+
+def poll_website(i, since, limit, fetcher=fetch, pause=1.0, worker='monitor'):
+    """Fetch full text of listed articles not seen yet. Each article is fetched once.
+
+    Five refusals in a row (403 or 429) mean the publisher does not want this reader: stop and report it.
+    """
+    stopped = dict(listed=0, failed=0, pending=0, blocked=True)
+    if recently_blocked(i):
+        return stopped
+    try:
+        listed = sitemap_urls(i, since, fetcher) if i in SITEMAPS else listing_urls(i, fetcher)
+    except ValueError as exc:
+        if str(exc) not in ('HTTP 403', 'HTTP 429'):
+            raise
+        attempt(i, 'website', BLOCKED)
+        return stopped
     with db() as c:
         have = {k for k, in c.execute('SELECT key FROM pages WHERE source=? AND body!=""', (i,))}
     todo = [(u, m) for u, m in listed if canonical(u) not in have]
-    failed = 0
+    failed = refused = 0
     for n, (url, _) in enumerate(todo[:limit]):
         try:
-            a = read_article(fetcher(url, 3_000_000, 30))
+            a = (read_wasat if i == 9 else read_article)(fetcher(url, 3_000_000, 30))
+            refused = 0
             if not a['published'] or not a['title']:
                 raise ValueError('undated')
-            with db() as c:
-                save_page(c, i, local(a['published']), a['title'], a['summary'], url, 'website', a['body'] or a['summary'])
-        except Exception:
+            if a['published'].astimezone(TZ).date() >= since:
+                with db() as c:
+                    save_page(c, i, local(a['published']), a['title'], a['summary'], url, 'website', a['body'] or a['summary'])
+        except Exception as exc:
             failed += 1
+            refused = refused + 1 if str(exc) in ('HTTP 403', 'HTTP 429') else 0
+            if refused == 5:
+                attempt(i, 'website', BLOCKED)
+                return stopped
         if n % 20 == 0:
             beat(worker, 'running', f'{NAMES[i]} article {n + 1}/{min(len(todo), limit)}')
         time.sleep(pause)
     remaining = max(0, len(todo) - limit)
-    attempt(i, 'sitemap', f'Sitemap: {len(listed)} listed, {failed} unreadable, {remaining} pending',
+    attempt(i, 'website', f'Website: {len(listed)} listed, {failed} unreadable, {remaining} pending',
             min(len(todo), limit) - failed)
-    return dict(listed=len(listed), failed=failed, pending=remaining)
+    return dict(listed=len(listed), failed=failed, pending=remaining, blocked=False)
 
 
 def monitor_once(fetcher=fetch):
     beat('monitor', 'running', 'RSS')
     poll_rss(fetcher)
     since = datetime.now(TZ).date() - timedelta(days=1)
-    for i in SITEMAPS:
+    for i in WEBSITES:
         if i not in disabled():
             try:
-                poll_sitemap(i, since, seconds('SITEMAP_BATCH', 60, 0), fetcher)
+                poll_website(i, since, seconds('SITEMAP_BATCH', 60, 0), fetcher)
             except Exception as exc:
-                attempt(i, 'sitemap', 'Sitemap failed: ' + type(exc).__name__)
+                attempt(i, 'website', 'Website failed: ' + type(exc).__name__)
     if websearch.state() == 'enabled':
         interval = seconds('OPENAI_INTERVAL_SECONDS', 86400, 3600)
         cutoff = (datetime.now(TZ) - timedelta(seconds=interval)).isoformat(timespec='seconds')
@@ -211,23 +238,28 @@ def run_backfill(job_term, keyword, coverage, fetcher=fetch, client=None, pause=
     def unfinished(channel):
         return coverage.get(channel, {}).get('status') not in ('finished', 'searched')
 
-    if unfinished('website'):
+    if unfinished('website') or coverage['website'].get('covered') != WEBSITES:
         sources = {NAMES[i]: 'unavailable: ' + why for i, why in UNAVAILABLE['website'].items()}
         pending = False
-        for i in sorted(set(RSS) | set(SITEMAPS)):
+        for i in sorted(set(RSS) | set(WEBSITES)):
             if i in disabled():
                 sources[NAMES[i]] = 'disabled'
-            elif i not in SITEMAPS:
+            elif i not in WEBSITES:
                 sources[NAMES[i]] = 'partial: ' + LIMITED['website'][i]
             else:
                 try:
-                    r = poll_sitemap(i, since, seconds('BACKFILL_BATCH', 400, 1), fetcher, pause, 'backfill')
+                    r = poll_website(i, since, seconds('BACKFILL_BATCH', 400, 1), fetcher, pause, 'backfill')
                     pending = pending or r['pending'] > 0
-                    sources[NAMES[i]] = (f"{'searched' if not r['pending'] and not r['failed'] else 'partial'}: "
-                                         f"{r['listed']} listed, {r['failed']} unreadable, {r['pending']} pending")
+                    if r['blocked']:
+                        sources[NAMES[i]] = 'unavailable: ' + BLOCKED
+                        continue
+                    complete = not r['pending'] and not r['failed'] and i not in LIMITED['website']
+                    sources[NAMES[i]] = (f"{'searched' if complete else 'partial'}: {r['listed']} listed, "
+                                         f"{r['failed']} unreadable, {r['pending']} pending"
+                                         + (f"; {LIMITED['website'][i]}" if i in LIMITED['website'] else ''))
                 except Exception as exc:
                     sources[NAMES[i]] = 'failed: ' + type(exc).__name__
-        coverage['website'] = dict(status='in progress' if pending else 'finished', sources=sources)
+        coverage['website'] = dict(status='in progress' if pending else 'finished', sources=sources, covered=WEBSITES)
         save()
 
     if unfinished('pdf'):
@@ -266,6 +298,7 @@ def needs_work(coverage):
     waiting = openai.startswith(('disabled', 'unavailable', 'paused'))
     return ('pdf' not in coverage or 'openai' not in coverage
             or coverage.get('website', {}).get('status') != 'finished'
+            or coverage['website'].get('covered') != WEBSITES
             or waiting and websearch.state() == 'enabled')
 
 

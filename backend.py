@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 import websearch
 from matching import norm
-from sources import NAMES, UNAVAILABLE, LIMITED, RSS, SITEMAPS, PDF_INDEX, disabled
+from sources import NAMES, UNAVAILABLE, LIMITED, RSS, WEBSITES, PDF_INDEX, disabled
 from store import TZ, db, get_keywords, set_keywords, matched_articles
 
 app = FastAPI(title='Kuwait Pulse', docs_url=None, redoc_url=None, openapi_url=None)
@@ -95,11 +95,11 @@ def news():
         health_ = {}
         for i in range(len(NAMES) - 1):
             rows = c.execute('SELECT channel, status, items, checked FROM attempts WHERE id IN '
-                             '(SELECT max(id) FROM attempts WHERE source=? GROUP BY channel)', (i,)).fetchall()
+                             '(SELECT max(id) FROM attempts WHERE source=? AND channel!="sitemap" GROUP BY channel)', (i,)).fetchall()
             parts = [f'{status} · {checked[:16]}' for _, status, _, checked in rows]
             if not parts:
                 parts = ['disabled' if i in disabled() else
-                         'Waiting for first check' if i in RSS or i in SITEMAPS or i in PDF_INDEX else
+                         'Waiting for first check' if i in RSS or i in WEBSITES or i in PDF_INDEX else
                          UNAVAILABLE['website'].get(i, 'Not available')]
             health_[i] = dict(status=' | '.join(parts))
     return dict(articles=articles, health=health_)
