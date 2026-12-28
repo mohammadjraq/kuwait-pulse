@@ -244,7 +244,12 @@ def run_backfill(job_term, keyword, coverage, fetcher=fetch, client=None, pause=
     def unfinished(channel):
         return coverage.get(channel, {}).get('status') not in ('finished', 'searched')
 
+    def started(channel):
+        coverage[channel] = {**coverage.get(channel, {}), 'status': 'in progress'}
+        save()
+
     if unfinished('website') or coverage['website'].get('covered') != WEBSITES:
+        started('website')
         sources = {NAMES[i]: 'unavailable: ' + why for i, why in UNAVAILABLE['website'].items()}
         pending = False
         for i in sorted(set(RSS) | set(WEBSITES)):
@@ -269,6 +274,7 @@ def run_backfill(job_term, keyword, coverage, fetcher=fetch, client=None, pause=
         save()
 
     if unfinished('pdf'):
+        started('pdf')
         sources = {NAMES[i]: 'unavailable: ' + why for i, why in UNAVAILABLE['pdf'].items()}
         for i in PDF_INDEX:
             if i in disabled():
@@ -302,7 +308,7 @@ def run_backfill(job_term, keyword, coverage, fetcher=fetch, client=None, pause=
 def needs_work(coverage):
     openai = coverage.get('openai', {}).get('status', '')
     waiting = openai.startswith(('disabled', 'unavailable', 'paused'))
-    return ('pdf' not in coverage or 'openai' not in coverage
+    return (coverage.get('pdf', {}).get('status') != 'finished' or 'openai' not in coverage
             or coverage.get('website', {}).get('status') != 'finished'
             or coverage['website'].get('covered') != WEBSITES
             or waiting and websearch.state() == 'enabled')
@@ -311,12 +317,18 @@ def needs_work(coverage):
 def backfill_once(**kwargs):
     with db() as c:
         get_keywords(c)
-        jobs = c.execute('SELECT term, keyword, coverage FROM jobs ORDER BY created').fetchall()
+        # A newly added keyword goes ahead of older jobs that are only being retried.
+        jobs = c.execute("SELECT term, keyword, coverage FROM jobs ORDER BY coverage!='{}', created").fetchall()
     for term, keyword, coverage in jobs:
         coverage = json.loads(coverage)
         if needs_work(coverage):
             beat('backfill', 'running', 'keyword backfill')
             run_backfill(term, json.loads(keyword), coverage, **kwargs)
+
+
+def new_keyword():
+    with db() as c:
+        return bool(c.execute("SELECT 1 FROM jobs WHERE coverage='{}'").fetchone())
 
 
 def run(name):
@@ -339,7 +351,13 @@ def run(name):
         until = datetime.now(TZ) + timedelta(seconds=wait)
         while (left := (until - datetime.now(TZ)).total_seconds()) > 0:
             beat(name, state, detail or 'next run ' + until.strftime('%H:%M'))
-            time.sleep(min(60, left))
+            if name != 'backfill' or state == 'error':
+                time.sleep(min(60, left))
+                continue
+            # A keyword added while waiting is searched within seconds, not at the next cycle.
+            if new_keyword():
+                break
+            time.sleep(min(5, left))
 
 
 if __name__ == '__main__':

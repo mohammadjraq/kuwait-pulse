@@ -37,11 +37,24 @@ function render(){
 const statusText=()=>local?t('Server monitoring • live','رصد الخادم • مباشر'):link=='denied'?t('Access key rejected','مفتاح الوصول مرفوض'):link=='offline'?t('Server offline • archive','الخادم غير متصل • الأرشيف'):t('Archive preview','معاينة الأرشيف')
 function home(){
  const news=hits()
- return '<div class="hero"><small class="row">'+icon(14)+statusText().toUpperCase()+'</small><h1>'+t('Keyword monitor','رصد الكلمات المفتاحية')+'</h1><p id="count">'+count()+'</p>'+btn('toggleRun()',S.run?t('Pause monitoring','إيقاف الرصد مؤقتاً'):t('Start monitoring','بدء الرصد'),S.run?13:12,'primary')+'</div><div class="grid"><section><div class="between"><div class="row"><h2>'+t('Keywords','الكلمات المفتاحية')+'</h2><span class="badge">'+S.keys.length+'</span></div>'+btn('allKeys()',S.keys.some(k=>k.on)?t('Pause all','إيقاف الكل'):t('Enable all','تفعيل الكل'),null,'link')+'</div>'+S.keys.map((k,i)=>'<div class="row keyword">'+icon(15)+'<input aria-label="'+t('Keyword','كلمة')+' '+(i+1)+'" placeholder="'+t('Enter keyword','أدخل كلمة')+'" value="'+esc(k.v)+'" oninput="S.keys['+i+'].v=this.value;refreshHome()" onkeydown="if(event.key===\'Enter\')this.blur()"><input class="switch" type=checkbox aria-label="'+t('Enabled','تفعيل')+'" '+(k.on?'checked':'')+' onchange="S.keys['+i+'].on=this.checked;render()">'+ib('edit('+i+')',8,t('Keyword settings','إعدادات الكلمة'))+ib('removeKey('+i+')',6,t('Delete','حذف'),'danger')+'</div>').join('')+btn('addKey()',t('Add keyword','إضافة كلمة'),7,'add')+'</section><aside class="stack"><section><div class="between"><h2>'+t('Recent mentions','أحدث الإشارات')+'</h2>'+btn('go(1)',t('View feed','الأخبار'),null,'link')+'</div><div id="recent">'+recent(news)+'</div></section><section><div class="row"><span class="tile">'+icon(5)+'</span><h2>'+t('Midnight Scan','الرصد الليلي')+'</h2></div><p class="sp">'+scanSummary()+'</p>'+btn('go(5)',t('View scan status','عرض حالة الرصد'),null,'outline')+'</section></aside></div>'
+ return '<div class="hero"><small class="row">'+icon(14)+statusText().toUpperCase()+'</small><h1>'+t('Keyword monitor','رصد الكلمات المفتاحية')+'</h1><p id="count">'+count()+'</p>'+btn('toggleRun()',S.run?t('Pause monitoring','إيقاف الرصد مؤقتاً'):t('Start monitoring','بدء الرصد'),S.run?13:12,'primary')+'</div><div class="grid"><section><div class="between"><div class="row"><h2>'+t('Keywords','الكلمات المفتاحية')+'</h2><span class="badge">'+S.keys.length+'</span></div>'+btn('allKeys()',S.keys.some(k=>k.on)?t('Pause all','إيقاف الكل'):t('Enable all','تفعيل الكل'),null,'link')+'</div>'+S.keys.map((k,i)=>'<div class="row keyword">'+icon(15)+'<input aria-label="'+t('Keyword','كلمة')+' '+(i+1)+'" placeholder="'+t('Enter keyword','أدخل كلمة')+'" value="'+esc(k.v)+'" oninput="S.keys['+i+'].v=this.value;refreshHome()" onchange="persist()" onkeydown="if(event.key===\'Enter\')this.blur()"><input class="switch" type=checkbox aria-label="'+t('Enabled','تفعيل')+'" '+(k.on?'checked':'')+' onchange="S.keys['+i+'].on=this.checked;render()">'+ib('edit('+i+')',8,t('Keyword settings','إعدادات الكلمة'))+ib('removeKey('+i+')',6,t('Delete','حذف'),'danger')+'</div><p class="found" id="found'+i+'">'+keyStatus(k)+'</p>').join('')+btn('addKey()',t('Add keyword','إضافة كلمة'),7,'add')+'</section><aside class="stack"><section><div class="between"><h2>'+t('Recent mentions','أحدث الإشارات')+'</h2>'+btn('go(1)',t('View feed','الأخبار'),null,'link')+'</div><div id="recent">'+recent(news)+'</div></section><section><div class="row"><span class="tile">'+icon(5)+'</span><h2>'+t('Midnight Scan','الرصد الليلي')+'</h2></div><p class="sp">'+scanSummary()+'</p>'+btn('go(5)',t('View scan status','عرض حالة الرصد'),null,'outline')+'</section></aside></div>'
 }
 function recent(news){return news.slice(0,3).map(a=>'<button class="mini" onclick="jump('+articles().indexOf(a)+')"><small>'+esc(publisher(a))+' · '+stamp(a)+'</small><div dir="auto">'+esc(a[2])+'</div></button>').join('')||empty()}
 function count(){return S.keys.filter(k=>k.on&&k.v.trim()).length+t(' enabled keywords  ·  ',' كلمات مفعلة  ·  ')+hits().length+t(' matching articles',' أخبار مطابقة')}
-function refreshHome(){persist();$('#count').textContent=count();$('#recent').innerHTML=recent(hits())}
+// Saved to the server on change, not per keystroke, so half-typed words are never searched.
+function refreshHome(){$('#count').textContent=count();$('#recent').innerHTML=recent(hits());S.keys.forEach((k,i)=>{const line=$('#found'+i);if(line)line.innerHTML=keyStatus(k)})}
+// What the server's newspaper and website search has done for one keyword.
+function keyStatus(k){
+ if(!k.on||!k.v.trim())return ''
+ if(!local)return t('Connect in Settings to search PDF newspapers and websites','اتصل من الإعدادات للبحث في الصحف والمواقع')
+ const job=scan?.backfill.find(j=>j.keyword===k.v)
+ if(!job)return norm(k.v).length<3?t('Too short to search past issues','قصيرة جداً للبحث في الأعداد السابقة'):t('Saving…','جارٍ الحفظ…')
+ const found=hits().filter(a=>matches(a,k)),pdf=found.filter(a=>a[6]==='pdf').length
+ const counts=t('PDF pages: ','صفحات PDF: ')+pdf+' · '+t('Articles: ','الأخبار: ')+(found.length-pdf)
+ const {website:web,pdf:paper}=job
+ const state=web.status==='in progress'?t('Searching websites…','جارٍ البحث في المواقع…'):paper.status==='in progress'?t('Searching PDF newspapers…','جارٍ البحث في الصحف…'):web.status==='finished'&&paper.status==='finished'?t('Searched','تم البحث'):t('Waiting to search','بانتظار البحث')
+ return state+' · '+counts
+}
 function allKeys(){const on=!S.keys.some(k=>k.on);S.keys.forEach(k=>k.on=on);render()}
 function toggleRun(){S.run=!S.run;render();if(S.run){sync();resetFilters();go(1);toast(local?t('Updating from the server','جارٍ التحديث من الخادم'):t('Matching saved articles only. Live feeds are offline.','البحث في الأرشيف فقط. الرصد المباشر غير متصل.'))}}
 function addKey(){S.keys.push(key(''));render();$('.keyword:last-of-type input')?.focus();Array.from(document.querySelectorAll('.keyword input:first-of-type')).pop().focus()}
@@ -153,4 +166,5 @@ async function sync(){
  const typing=document.activeElement?.matches('input,select,textarea')||modal.open
  if(link!=was&&!typing)render()
  else if(changed){if(page==1)redraw();else if(page==0&&!typing)render();else if(page==0)refreshHome();else if(!typing)render()}
+ else if(page==0)refreshHome()
 }
