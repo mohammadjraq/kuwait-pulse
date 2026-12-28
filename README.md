@@ -38,7 +38,7 @@ python backend.py scan 2026-12-28
 python backend.py night
 ```
 
-RSS defaults to 900 seconds between cycles, adjustable via PULSE_SECONDS with a five-minute minimum. A publisher failure records an attempt and retries on the next cycle. To stop, interrupt the worker. The browser switch gates RSS refresh, not the shared process. The browser polls its local API once a minute and matches the latest 2,000 stored entries plus the starter corpus. Other users cannot sync. The news API serves the latest record for each URL, without revision history. The archive fallback is always available. Source status shows the last attempt, not a heartbeat.
+RSS defaults to 300 seconds between cycles, adjustable via PULSE_SECONDS with a five-minute minimum. A publisher failure records an attempt and retries on the next cycle. To stop, interrupt the worker. The browser switch gates RSS refresh, not the shared process. The browser polls its local API once a minute and matches the latest 2,000 stored entries plus the starter corpus. Other users cannot sync. The news API serves the latest record for each URL, without revision history. The archive fallback is always available. Source status shows the last attempt, not a heartbeat.
 
 GET /api/news returns articles as [source index, Kuwait timestamp, headline, excerpt, URL] and latest health by source index. See dist/data.js for indices. GET /api/editions returns stored edition runs and page checks. GET /docs lists the API. SQLite schema is created by backend.db. Use PULSE_DB to change the file. No authentication or API keys are needed on loopback. Keep database and cache outside dist. Midnight Scan in the UI shows fixed test evidence, independent of these APIs.
 
