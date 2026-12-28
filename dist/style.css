@@ -39,3 +39,5 @@ article .tile+b{min-width:0;overflow-wrap:anywhere}
 .feed-instagram{color:white;background:radial-gradient(circle at 15% 110%,#ffcc57 10%,#fe473f 37%,#ce188e 67%,#5749d7 98%)}
 .feed-youtube{color:white;background:#ff0033}
 .feed-x{color:white;background:#11151a}
+
+.found{font-size:13px;color:var(--muted);margin:5px 14px 0}
