@@ -93,6 +93,18 @@ function feedChannel(a){
  if(/(^|\.)(x\.com|twitter\.com)$/.test(host))return 'x'
  return /\.pdf$/i.test(url.pathname)||url.searchParams.get('format')==='pdf'?'pdf':'website'
 }
+// Only links that point at a video itself; a post or article that merely embeds one can't be told apart.
+function isVideo(a){
+ let url
+ try{url=new URL(a[4])}catch{return false}
+ const host=url.hostname.replace(/\.$/,''),path=url.pathname
+ if(/(^|\.)youtu\.be$/.test(host))return path.length>1
+ if(/(^|\.)(youtube\.com|youtube-nocookie\.com)$/.test(host))return /^\/(watch$|shorts\/|live\/|embed\/)/.test(path)
+ if(/(^|\.)instagram\.com$/.test(host))return /\/(reel|reels|tv)\//.test(path)
+ if(/(^|\.)(x\.com|twitter\.com)$/.test(host))return /\/status\/\d+\/video\//.test(path)
+ if(/(^|\.)tiktok\.com$/.test(host))return /\/video\//.test(path)
+ return false
+}
 function feedIcon(a){
  const type=feedChannel(a)
  if(!type)return ''
