@@ -1,7 +1,7 @@
 const $=q=>document.querySelector(q),main=$('main'),modal=$('dialog')
 let S={ar:false,dark:false,run:false,saved:[],reports:[],keys:['الهيئة العامة للغذاء والتغذية','سلامة الغذاء','ريم الفليج','PAFN','الأمن الغذائي','Food security'].map(key),...JSON.parse(localStorage.getItem('pulse1')||'{}')}
 function key(v){return {v,on:true,mode:0,source:-1,priority:1,group:'',exclude:'',aliases:''}}
-let page=0,selected=[],live=[],health={},local=false,notice
+let page=0,selected=[],live=[],local=false,notice
 // Server connection. The access key stays in this browser and is only sent to this site's own /api.
 let token=localStorage.getItem('pulseToken')||'',link='',scan=null,revision=null,synced='',pushTimer,syncing=false,known=null,fresh=new Set()
 const t=(a,b)=>S.ar?b:a, outlet=i=>t(sources,arabic)[i], esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
@@ -121,10 +121,10 @@ function analytics(){
  return '<h1>'+t('Analytics','التحليلات')+'</h1><p>'+statusText()+' · '+a.length+t(' matching articles',' أخبار مطابقة')+'</p><div class="grid">'+graph(t('Mentions by keyword','حسب الكلمة'),S.keys.filter(k=>k.on).map(k=>[k.v,a.filter(x=>matches(x,k)).length]))+graph(t('Sources','المصادر'),sources.map((_,i)=>[outlet(i),a.filter(x=>x[0]==i).length]).filter(x=>x[1]))+'</div>'+btn('csv()',t('Export CSV','تصدير CSV'),16,'primary sp')
 }
 function csv(){const link=document.createElement('a');link.href=URL.createObjectURL(new Blob(['\ufeffSource,Date,Headline,URL\n'+hits().map(([i,d,h,p,u])=>[sources[i],d,h,u].map(v=>'"'+v.replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\n')],{type:'text/csv'}));link.download='Kuwait-Pulse.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)}
-function settings(){return '<div class="list stack"><h1>'+t('Settings','الإعدادات')+'</h1><section class="stack"><h2>'+t('Workspace','مساحة العمل')+'</h2><p>'+(local?t('Keywords are synced with the server. Report selections stay in this browser. Push notifications are not available.','تُزامن الكلمات مع الخادم. تبقى اختيارات التقارير في هذا المتصفح. التنبيهات غير متاحة.'):t('Keywords and report selections are saved in this browser only. Priority is a preference. Push and cloud sync are offline.','تُحفظ الكلمات واختيارات التقارير في هذا المتصفح فقط. الأولوية تفضيل محفوظ. التنبيهات والمزامنة غير متصلة.'))+'</p>'+btn('S.ar=!S.ar;render()',t('العربية','English'),null,'outline')+btn('S.dark=!S.dark;render()',t('Switch theme','تغيير المظهر'),5,'outline')+'</section>'+access()+'<section class="stack"><h2>'+t('Source health','حالة المصادر')+'</h2><p>'+statusText()+'</p>'+sources.map((s,i)=>'<div class="between">'+outlet(i)+'<small>'+esc(health[i]?.status||t('Not connected','غير متصل'))+'</small></div>').join('')+'</section></div>'}
+function settings(){return '<div class="list stack"><h1>'+t('Settings','الإعدادات')+'</h1><section class="stack"><h2>'+t('Workspace','مساحة العمل')+'</h2><p>'+(local?t('Keywords are synced with the server. Report selections stay in this browser. Push notifications are not available.','تُزامن الكلمات مع الخادم. تبقى اختيارات التقارير في هذا المتصفح. التنبيهات غير متاحة.'):t('Keywords and report selections are saved in this browser only. Priority is a preference. Push and cloud sync are offline.','تُحفظ الكلمات واختيارات التقارير في هذا المتصفح فقط. الأولوية تفضيل محفوظ. التنبيهات والمزامنة غير متصلة.'))+'</p>'+btn('S.ar=!S.ar;render()',t('العربية','English'),null,'outline')+btn('S.dark=!S.dark;render()',t('Switch theme','تغيير المظهر'),5,'outline')+'</section>'+access()+'</div>'}
 function access(){return '<section class="stack"><h2>'+t('Server access','الوصول إلى الخادم')+'</h2><p>'+statusText()+'</p>'+(token?btn('disconnect()',t('Disconnect this browser','فصل هذا المتصفح'),11,'outline'):'<form onsubmit="connect(event)" class="stack"><label>'+t('Access key','مفتاح الوصول')+'<input type=password name=key autocomplete=current-password minlength=24 required></label><button class="primary">'+t('Connect','اتصال')+'</button></form>')+'</section>'}
 function connect(e){e.preventDefault();token=e.target.key.value.trim();localStorage.setItem('pulseToken',token);S.run=true;sync().then(render)}
-function disconnect(){clearTimeout(pushTimer);token=link='';localStorage.removeItem('pulseToken');local=false;live=[];health={};scan=null;revision=known=null;fresh.clear();render()}
+function disconnect(){clearTimeout(pushTimer);token=link='';localStorage.removeItem('pulseToken');local=false;live=[];scan=null;revision=known=null;fresh.clear();render()}
 async function api(path,options={}){
  const r=await fetch(path,{cache:'no-store',...options,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}})
  if(!r.ok)throw Object.assign(Error(),{status:r.status})
@@ -147,12 +147,12 @@ async function sync(){
   if(keys.revision==0){revision=0;await pushKeys()}else{adopt(keys);changed=true}
  }else if(keys.revision!==revision&&JSON.stringify(S.keys)===synced){adopt(keys);changed=true}
  const [data,runs]=await Promise.all([api('/api/news'),api('/api/scan')])
- health=data.health;scan=runs;local=true;link='ok'
+ scan=runs;local=true;link='ok'
  if(known===null||S.run){
   if(known)data.articles.forEach(a=>{if(!known.has(a[4]))fresh.add(a[4])})
   known=new Set(data.articles.map(a=>a[4]));changed=changed||JSON.stringify(live)!==JSON.stringify(data.articles);live=data.articles
  }
- }catch(e){local=false;link=e.status==401?'denied':'offline';health={}}
+ }catch(e){local=false;link=e.status==401?'denied':'offline'}
  syncing=false
  const typing=document.activeElement?.matches('input,select,textarea')||modal.open
  if(link!=was&&!typing)render()
