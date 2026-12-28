@@ -9,7 +9,7 @@ assert(!matches([0,'','PAFN','sports'],{...key('PAFN'),exclude:'sports'}))
 assert(matches([0,'','PAFN',''],{...key('هيئة'),aliases:'PAFN'}))
 assert(!matches([0,'','PAFN',''],{...key('PAFN'),source:1}))
 assert.equal(hits().length,5)
-page=1;assert(!/type=search|<select|type=date|<h1/.test(feed()));assert.equal(feed().match(/<article/g).length,5);page=0
+page=1;assert(!/type=search|<select|type=date|<h1/.test(feed()));assert.equal(feed().match(/<article/g).length,5);assert(feed().includes('<b>5 results</b>'));page=0
 for(const [path,type] of [
  ['example.com/story','website'],['example.com/issue.PDF#page=3','pdf'],
  ['example.com/read?format=pdf','pdf'],['www.instagram.com/p/abc','instagram'],
