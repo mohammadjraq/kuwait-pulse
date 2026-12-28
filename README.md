@@ -11,6 +11,10 @@ Choose Feed, select items and use Export PDF. The report editor supports custom 
 
 The monitor searches YouTube (`YOUTUBE_API_KEY`) and X (`X_BEARER_TOKEN`) for each enabled keyword and its aliases. A platform without a key is skipped, and the Feed says so. Posts appear only when their own text matches. YouTube looks back 30 days, X 7 days. Limits are in `.env.example`. X bills per post read. Instagram, TikTok and Facebook offer no platform-wide keyword search and are not covered.
 
+## Web search
+
+The monitor searches the web for free through the [GDELT](https://www.gdeltproject.org/) DOC API, one keyword per cycle. GDELT supplies links only. A page is stored when its own date and text are readable and it matches the keyword. It searches English text, so a keyword with only Arabic terms is skipped until it gets an English alias. GDELT limits requests per address and often refuses with HTTP 429, then the next cycle retries. The paid OpenAI search is optional and separate.
+
 ## Local pilot
 
 Run from this directory on an isolated Linux workstation with Python 3.12, curl, Tesseract 5, English and Arabic data and the standard tsv config. Use Node 22+ for JS tests. Verify publisher permissions before polling. Never expose this unauthenticated pilot on a network.

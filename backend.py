@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+import gdelt
 import social
 import websearch
 from matching import norm
@@ -104,7 +105,7 @@ def news():
                          UNAVAILABLE['website'].get(i, 'Not available')]
             health_[i] = dict(status=' | '.join(parts))
         social_ = social.status(c)
-        web = websearch.status(c)
+        web = websearch.status(c) if websearch.state() == 'enabled' else gdelt.status(c)
     return dict(articles=articles, health=health_, social=social_, web=web)
 
 
