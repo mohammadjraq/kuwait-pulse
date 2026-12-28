@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS editions(url TEXT PRIMARY KEY, source INTEGER, day TE
 CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY, source INTEGER, channel TEXT, checked TEXT, status TEXT, items INTEGER);
 CREATE TABLE IF NOT EXISTS calls(id INTEGER PRIMARY KEY, at TEXT, day TEXT, term TEXT, purpose TEXT, status TEXT,
   input_tokens INTEGER, output_tokens INTEGER, searches INTEGER);
+CREATE TABLE IF NOT EXISTS social_calls(id INTEGER PRIMARY KEY, platform TEXT, term TEXT, at TEXT, status TEXT,
+  items INTEGER, newest TEXT);
 CREATE TABLE IF NOT EXISTS workers(name TEXT PRIMARY KEY, beat TEXT, state TEXT, detail TEXT);
 """
 

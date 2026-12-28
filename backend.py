@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+import social
 import websearch
 from matching import norm
 from sources import NAMES, UNAVAILABLE, LIMITED, RSS, WEBSITES, PDF_INDEX, disabled
@@ -102,7 +103,8 @@ def news():
                          'Waiting for first check' if i in RSS or i in WEBSITES or i in PDF_INDEX else
                          UNAVAILABLE['website'].get(i, 'Not available')]
             health_[i] = dict(status=' | '.join(parts))
-    return dict(articles=articles, health=health_)
+        social_ = social.status(c)
+    return dict(articles=articles, health=health_, social=social_)
 
 
 @app.get('/api/scan', dependencies=api)
