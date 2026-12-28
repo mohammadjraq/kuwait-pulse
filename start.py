@@ -11,7 +11,8 @@ COMMANDS = {
     'backfill': ['workers.py', 'backfill'],
 }
 # Each process gets only the secrets it uses.
-SECRETS = {'OPENAI_API_KEY': {'api', 'monitor', 'backfill'}, 'ADMIN_TOKEN': {'api'}}
+SECRETS = {'OPENAI_API_KEY': {'api', 'monitor', 'backfill'}, 'YOUTUBE_API_KEY': {'api', 'monitor'},
+           'X_BEARER_TOKEN': {'api', 'monitor'}, 'ADMIN_TOKEN': {'api'}}
 
 
 def drop_privileges():

@@ -2,6 +2,7 @@
 import fcntl, hashlib, json, logging, os, sys, time
 from datetime import datetime, timedelta
 from pathlib import Path
+import social
 import websearch
 from clip import find
 from matching import matches, variants
@@ -90,6 +91,8 @@ def poll_website(i, since, limit, fetcher=fetch, pause=1.0, worker='monitor'):
 def monitor_once(fetcher=fetch):
     beat('monitor', 'running', 'RSS')
     poll_rss(fetcher)
+    beat('monitor', 'running', 'social media')
+    social.poll()
     since = datetime.now(TZ).date() - timedelta(days=1)
     for i in WEBSITES:
         if i not in disabled():

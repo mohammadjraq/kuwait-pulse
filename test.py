@@ -4,12 +4,15 @@ from pathlib import Path
 from unittest import mock
 import httpx, fitz
 from fastapi.testclient import TestClient
-import backend, sources, store, websearch, workers
+import backend, social, sources, store, websearch, workers
 from clip import norm as clip_norm, find
 from matching import matches, norm
 from scan import next_scan, TZ
 
 TOKEN = 'test-token-' + 'x' * 32
+# Tests never reach the social platforms with real keys.
+os.environ.pop('YOUTUBE_API_KEY', None)
+os.environ.pop('X_BEARER_TOKEN', None)
 AUTH = {'Authorization': 'Bearer ' + TOKEN}
 TODAY = datetime.now(TZ).date()
 
@@ -278,6 +281,68 @@ class Editions(Isolated):
         (root / 'new.pdf').write_bytes(b'x')
         workers.cleanup()
         self.assertEqual([p.name for p in root.glob('*.pdf')], ['new.pdf'])
+
+
+class Social(Isolated):
+    def platforms(self, status=200):
+        self.requests = []
+        published = datetime.now(TZ).isoformat(timespec='seconds')
+
+        def handle(request):
+            self.requests.append(request)
+            if status != 200:
+                return httpx.Response(status, text='bad key secret-key')
+            if request.url.path.endswith('/search') and 'youtube' in request.url.path:
+                return httpx.Response(200, json={'items': [{'id': {'videoId': 'v1'}}, {'id': {'videoId': 'v2'}}]})
+            if request.url.path.endswith('/videos'):
+                return httpx.Response(200, json={'items': [
+                    {'id': i, 'snippet': {'title': t, 'description': d, 'channelTitle': 'KTV', 'publishedAt': published}}
+                    for i, t, d in [('v1', 'News', 'x' * 700 + ' food security'), ('v2', 'Football', 'match')]]})
+            return httpx.Response(200, json={'data': [{'id': '9', 'author_id': '1', 'created_at': published,
+                                                       'text': 'Food security plan approved'}],
+                                             'includes': {'users': [{'id': '1', 'username': 'kw'}]},
+                                             'meta': {'newest_id': '9'}})
+        return httpx.Client(transport=httpx.MockTransport(handle))
+
+    def keys(self):
+        with store.db() as c:
+            store.get_keywords(c)
+            store.set_keywords(c, 0, [store.keyword('Food security')])
+
+    def feed(self):
+        return self.client.get('/api/news', headers=AUTH)
+
+    def test_no_key_means_no_request(self):
+        self.keys()
+        social.poll(self.platforms())
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.feed().json()['social'], {'youtube': {'state': 'no key'}, 'x': {'state': 'no key'}})
+
+    def test_matching_posts_reach_the_feed_once_per_interval(self):
+        self.keys()
+        with mock.patch.dict(os.environ, {'YOUTUBE_API_KEY': 'secret-key', 'X_BEARER_TOKEN': 'secret-token'}):
+            client = self.platforms()
+            social.poll(client)
+            social.poll(client)
+            body = self.feed()
+            with store.db() as c:
+                c.execute('UPDATE social_calls SET at=?', ((datetime.now(TZ) - timedelta(days=1)).isoformat(),))
+            social.poll(client)
+        self.assertEqual(sorted(a[4] for a in body.json()['articles']),
+                         ['https://www.youtube.com/watch?v=v1', 'https://x.com/kw/status/9'])
+        self.assertEqual(body.json()['social']['x']['state'], 'ok')
+        self.assertNotIn('secret', body.text)
+        self.assertEqual(len(self.requests), 6)
+        self.assertNotIn('secret', ''.join(str(r.url) for r in self.requests))
+        self.assertEqual(self.requests[-1].url.params['since_id'], '9')
+
+    def test_failures_are_reported_without_secrets(self):
+        self.keys()
+        with mock.patch.dict(os.environ, {'X_BEARER_TOKEN': 'secret-token'}):
+            social.poll(self.platforms(status=401))
+            body = self.feed()
+        self.assertEqual(body.json()['social']['x']['detail'], 'failed HTTP 401')
+        self.assertNotIn('secret', body.text)
 
 
 @unittest.skipUnless(shutil.which('tesseract'), 'tesseract not installed (runs in the Docker image)')

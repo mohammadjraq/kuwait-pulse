@@ -7,6 +7,10 @@ The private web preview runs entirely in a browser. It includes six manually sum
 
 Choose Feed, select items and use Export PDF. The report editor supports custom organization and title, color, QR, article ordering and removal. Preview and download use the same A4 canvas. Arabic is shaped by the browser. Use a device with Arabic fonts. This version outputs raster pages at about 203 dpi with clickable overlays, not selectable embedded fonts. Long text is abbreviated. Selections are references, not immutable report copies. Only the briefing layout exists. The statistics reflect matched articles in the current corpus, not internet-wide coverage or inferred sentiment.
 
+## Social media
+
+The monitor searches YouTube (`YOUTUBE_API_KEY`) and X (`X_BEARER_TOKEN`) for each enabled keyword and its aliases. A platform without a key is skipped, and the Feed says so. Posts appear only when their own text matches. YouTube looks back 30 days, X 7 days. Limits are in `.env.example`. X bills per post read. Instagram, TikTok and Facebook offer no platform-wide keyword search and are not covered.
+
 ## Local pilot
 
 Run from this directory on an isolated Linux workstation with Python 3.12, curl, Tesseract 5, English and Arabic data and the standard tsv config. Use Node 22+ for JS tests. Verify publisher permissions before polling. Never expose this unauthenticated pilot on a network.
