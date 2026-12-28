@@ -28,3 +28,14 @@ meter,progress{width:100%;accent-color:#008c82}.track{border-radius:6px;backgrou
 @media(max-width:600px){main{width:93%;margin:16px auto}.brand{font-size:18px;gap:8px}.brand svg,.avatar{width:33px;height:33px}header{height:64px;padding:0 4%}header .row{gap:2px}.hero{padding:21px 17px;background-position:72% bottom;background-size:auto 80%}.hero p{font-size:14px;max-width:66%}h1{font-size:25px}h2{font-size:18px}.grid{margin-top:15px}section,article{padding:15px}.keyword{padding:7px 3px;gap:0}.keyword>svg{display:none}.keyword button{padding:7px}.switch{margin:0 3px}.keyword input:not([type=checkbox]){font-size:16px}nav{gap:0;justify-content:space-evenly}nav button{min-width:0;padding:7px;font-size:12px}footer{margin-inline:-15px;padding:12px}.actions{gap:5px}.actions>*{min-width:105px}.hero .primary{padding:10px 14px;font-size:14px}.between{gap:5px}#bar:not(:empty){padding:6px;gap:5px;font-size:14px}.hero small{letter-spacing:.6px}}
 @media(max-width:850px){[dir=rtl] .hero{background-image:linear-gradient(to left,#0b2137 14%,#0b213765 58%,transparent),url(sky.svg);background-position:center,95% bottom;background-size:cover,auto 85%}[dir=rtl] .hero:before{display:none}.hero{background-position:89% bottom}.hero:before{background:linear-gradient(90deg,#0b2137 12%,#0b213789 54%,transparent)}}
 @media(max-width:600px){[dir=rtl] .hero{background-position:center,120% bottom;background-size:cover,auto 73%}.hero{background-size:auto 75%;background-position:98% bottom}.hero h1{font-size:23px}.hero p{max-width:58%}.hero small{font-size:11px}}
+
+/* Keep the publisher and channel readable beside the bookmark on narrow phones. */
+article>.between>.row{min-width:0;flex-wrap:wrap;gap:7px}
+article .tile+b{min-width:0;overflow-wrap:anywhere}
+.feed-icon{display:inline-grid;place-items:center;flex:none;width:26px;height:26px;border-radius:8px}
+.feed-icon svg{width:18px;height:18px}
+.feed-website{color:#00796e;background:#e0f5ef}
+.feed-pdf{color:#27568f;background:#e7effb}
+.feed-instagram{color:white;background:radial-gradient(circle at 15% 110%,#ffcc57 10%,#fe473f 37%,#ce188e 67%,#5749d7 98%)}
+.feed-youtube{color:white;background:#ff0033}
+.feed-x{color:white;background:#11151a}
