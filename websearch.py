@@ -37,6 +37,17 @@ def usage(c):
                 monthly_limit=setting('OPENAI_MONTHLY_LIMIT', 300))
 
 
+def status(c):
+    """What the feed shows for web search."""
+    current = state()
+    if current != 'enabled':
+        return dict(state='off' if current.startswith('disabled') else 'no key')
+    last = c.execute('SELECT status, at FROM calls ORDER BY id DESC LIMIT 1').fetchone()
+    if not last or last[0] == 'started':
+        return dict(state='waiting')
+    return dict(state='ok' if last[0] == 'completed' else 'failed', detail=last[0], checked=last[1])
+
+
 def reserve(term, purpose):
     """Count the request before sending it, so failures and crashes cannot exceed a limit."""
     with db() as c:

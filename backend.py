@@ -104,7 +104,8 @@ def news():
                          UNAVAILABLE['website'].get(i, 'Not available')]
             health_[i] = dict(status=' | '.join(parts))
         social_ = social.status(c)
-    return dict(articles=articles, health=health_, social=social_)
+        web = websearch.status(c)
+    return dict(articles=articles, health=health_, social=social_, web=web)
 
 
 @app.get('/api/scan', dependencies=api)

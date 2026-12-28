@@ -139,6 +139,18 @@ class OpenAI(Isolated):
             self.assertEqual(self.requests, [])
             self.assertEqual(self.client.post('/api/search', headers=AUTH, json={'term': 'PAFN'}).status_code, 403)
 
+    def test_feed_reports_web_search_status(self):
+        def web():
+            return self.client.get('/api/news', headers=AUTH).json()['web']['state']
+        self.assertEqual(web(), 'off')
+        with mock.patch.dict(os.environ, {'OPENAI_SEARCH_ENABLED': 'true'}):
+            self.assertEqual(web(), 'no key')
+        with self.enabled():
+            self.assertEqual(web(), 'waiting')
+            websearch.search(store.keyword('PAFN'), 30, 'test',
+                             client=self.mock_client(['https://a.example/x'], status=401))
+            self.assertEqual(web(), 'failed')
+
     def test_only_dated_cited_matching_pages_are_stored(self):
         pages = {'https://a.example/ok': page('Arabic title', 'تقرير عن الأمن الغذائي في الكويت'),
                  'https://a.example/undated': page('Food security', 'food security', date=False),
