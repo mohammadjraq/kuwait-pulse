@@ -1,7 +1,7 @@
 const $=q=>document.querySelector(q),main=$('main'),modal=$('dialog')
 let S={ar:false,dark:false,run:false,saved:[],reports:[],keys:['الهيئة العامة للغذاء والتغذية','سلامة الغذاء','ريم الفليج','PAFN','الأمن الغذائي','Food security'].map(key),...JSON.parse(localStorage.getItem('pulse1')||'{}')}
 function key(v){return {v,on:true,mode:0,source:-1,priority:1,group:'',exclude:'',aliases:''}}
-let page=0,selected=[],query='',source=-1,kw=-1,saved=false,from='',until='',live=[],health={},social=null,local=false,notice
+let page=0,selected=[],query='',source=-1,kw=-1,saved=false,from='',until='',live=[],health={},social=null,web=null,local=false,notice
 // Server connection. The access key stays in this browser and is only sent to this site's own /api.
 let token=localStorage.getItem('pulseToken')||'',link='',scan=null,revision=null,synced='',pushTimer,syncing=false,known=null,fresh=new Set()
 const t=(a,b)=>S.ar?b:a, outlet=i=>t(sources,arabic)[i], esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
@@ -56,9 +56,9 @@ function jump(i){resetFilters();go(1);$('#a'+i)?.scrollIntoView({block:'center'}
 function empty(){return '<p class="sp">'+t('No matches in the available archive. Coverage is incomplete.','لا توجد نتائج في الأرشيف المتاح. التغطية غير مكتملة.')+'</p>'}
 function feed(){return '<div class="list"><div class="between"><h1>'+t('News feed','الأخبار')+'</h1><span class="badge">'+statusText()+'</span></div><p>'+t('Publisher links with brief summaries. All times in Kuwait.','روابط الناشرين مع ملخصات قصيرة. التوقيت المحلي للكويت.')+'</p><p id="social">'+socialLine()+'</p><div class="row sp"><input type=search aria-label="Search" placeholder="'+t('Search mentions','البحث في الأخبار')+'" value="'+esc(query)+'" oninput="query=this.value;redraw()">'+ib('saved=!saved;render()',10,t('Saved','المحفوظات'),saved?'primary':'')+'</div><div class="actions"><select aria-label="Source" onchange="source=this.value;redraw()"><option value="-1">'+t('All sources','كل المصادر')+'</option>'+options(t(sources,arabic),source)+'</select><select aria-label="Keyword" onchange="kw=this.value;redraw()"><option value="-1">'+t('All keywords','كل الكلمات')+'</option>'+options(S.keys.map(k=>(k.group?k.group+' / ':'')+k.v),kw)+'</select>'+btn('resetFilters();render()',t('Reset','إعادة ضبط'))+'</div><details><summary class="sub sp">'+t('Date range','الفترة الزمنية')+'</summary><div class="actions"><input type=date value="'+from+'" onchange="from=this.value;redraw()"><input type=date value="'+until+'" onchange="until=this.value;redraw()"></div></details><div id="cards" class="list">'+cards()+'</div></div>'}
 function socialLine(){
- if(!local||!social)return '<small>'+t('Social media search needs a server connection (Settings).','البحث في وسائل التواصل يتطلب الاتصال بالخادم (الإعدادات).')+'</small>'
- const label={ok:t('searching','قيد البحث'),waiting:t('first search pending','بانتظار أول بحث'),failed:t('last search failed','تعذر آخر بحث'),'no key':t('not connected, key missing','غير متصل، المفتاح مفقود')}
- return '<small>'+t('Social media','وسائل التواصل')+': '+[['youtube',t('YouTube','يوتيوب')],['x',t('X','إكس')]].map(([p,name])=>name+' '+label[social[p].state]).join(' · ')+'</small>'
+ if(!local||!social)return '<small>'+t('Web and social media search need a server connection (Settings).','البحث في الويب ووسائل التواصل يتطلب الاتصال بالخادم (الإعدادات).')+'</small>'
+ const label={ok:t('searching','قيد البحث'),waiting:t('first search pending','بانتظار أول بحث'),failed:t('last search failed','تعذر آخر بحث'),'no key':t('not connected, key missing','غير متصل، المفتاح مفقود'),off:t('turned off','متوقف')}
+ return '<small>'+(web?t('Web search','بحث الويب')+' '+label[web.state]+' · ':'')+t('Social media','وسائل التواصل')+': '+[['youtube',t('YouTube','يوتيوب')],['x',t('X','إكس')]].map(([p,name])=>name+' '+label[social[p].state]).join(' · ')+'</small>'
 }
 function filtered(){return hits().filter(a=>(!saved||S.saved.includes(a[4]))&&(source<0||a[0]==source)&&(kw<0||matches(a,S.keys[kw]))&&norm(a[2]+a[3]).includes(norm(query))&&a[1]>=from&&(!until||a[1].slice(0,10)<=until))}
 function highlight(s){let html=esc(s);const values=S.keys.filter(k=>k.on&&k.v.trim()).map(k=>esc(k.v).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));return values.length?html.replace(new RegExp(values.join('|'),'gi'),'<mark>$&</mark>'):html}
@@ -105,7 +105,7 @@ function csv(){const link=document.createElement('a');link.href=URL.createObject
 function settings(){return '<div class="list stack"><h1>'+t('Settings','الإعدادات')+'</h1><section class="stack"><h2>'+t('Workspace','مساحة العمل')+'</h2><p>'+(local?t('Keywords are synced with the server. Report selections stay in this browser. Push notifications are not available.','تُزامن الكلمات مع الخادم. تبقى اختيارات التقارير في هذا المتصفح. التنبيهات غير متاحة.'):t('Keywords and report selections are saved in this browser only. Priority is a preference. Push and cloud sync are offline.','تُحفظ الكلمات واختيارات التقارير في هذا المتصفح فقط. الأولوية تفضيل محفوظ. التنبيهات والمزامنة غير متصلة.'))+'</p>'+btn('S.ar=!S.ar;render()',t('العربية','English'),null,'outline')+btn('S.dark=!S.dark;render()',t('Switch theme','تغيير المظهر'),5,'outline')+btn('go(5)',t('Midnight Scan','الرصد الليلي'),5,'outline')+'</section>'+access()+'<section class="stack"><h2>'+t('Source health','حالة المصادر')+'</h2><p>'+statusText()+'</p>'+sources.map((s,i)=>'<div class="between">'+outlet(i)+'<small>'+esc(health[i]?.status||t('Not connected','غير متصل'))+'</small></div>').join('')+'</section></div>'}
 function access(){return '<section class="stack"><h2>'+t('Server access','الوصول إلى الخادم')+'</h2><p>'+statusText()+'</p>'+(token?btn('disconnect()',t('Disconnect this browser','فصل هذا المتصفح'),11,'outline'):'<form onsubmit="connect(event)" class="stack"><label>'+t('Access key','مفتاح الوصول')+'<input type=password name=key autocomplete=current-password minlength=24 required></label><button class="primary">'+t('Connect','اتصال')+'</button></form>')+'</section>'}
 function connect(e){e.preventDefault();token=e.target.key.value.trim();localStorage.setItem('pulseToken',token);S.run=true;sync().then(render)}
-function disconnect(){clearTimeout(pushTimer);token=link='';localStorage.removeItem('pulseToken');local=false;live=[];health={};social=null;scan=null;revision=known=null;fresh.clear();render()}
+function disconnect(){clearTimeout(pushTimer);token=link='';localStorage.removeItem('pulseToken');local=false;live=[];health={};social=web=null;scan=null;revision=known=null;fresh.clear();render()}
 function scanSummary(){
  if(!scan)return t('Connect to the server to see results','اتصل بالخادم لعرض النتائج')
  const n=status=>scan.editions.filter(e=>e.status==status).length
@@ -143,7 +143,7 @@ async function sync(){
  }else if(keys.revision!==revision&&JSON.stringify(S.keys)===synced){adopt(keys);changed=true}
  const [data,runs]=await Promise.all([api('/api/news'),api('/api/scan')])
  health=data.health;scan=runs;local=true;link='ok'
- if(JSON.stringify(social)!==JSON.stringify(data.social||null)){social=data.social||null;if(page==1&&$('#social'))$('#social').innerHTML=socialLine()}
+ if(JSON.stringify([social,web])!==JSON.stringify([data.social||null,data.web||null])){social=data.social||null;web=data.web||null;if(page==1&&$('#social'))$('#social').innerHTML=socialLine()}
  if(known===null||S.run){
   if(known)data.articles.forEach(a=>{if(!known.has(a[4]))fresh.add(a[4])})
   known=new Set(data.articles.map(a=>a[4]));changed=changed||JSON.stringify(live)!==JSON.stringify(data.articles);live=data.articles
