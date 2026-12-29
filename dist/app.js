@@ -3,10 +3,10 @@ let S={ar:false,dark:false,run:false,saved:[],reports:[],keys:['الهيئة ا�
 function key(v){return {v,on:true,mode:0,source:-1,priority:1,group:'',exclude:'',aliases:''}}
 let page=0,selected=[],live=[],local=false,notice
 // Server connection. The access key stays in this browser and is only sent to this site's own /api.
-let token=localStorage.getItem('pulseToken')||'',link='',scan=null,revision=null,synced='',pushTimer,syncing=false,known=null,fresh=new Set()
+let token=localStorage.getItem('pulseToken')||'',link='',scan=null,revision=null,synced=S.synced||'',pushing=false,syncing=false,known=null,fresh=new Set()
 const t=(a,b)=>S.ar?b:a, outlet=i=>t(sources,arabic)[i], esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
 function persist(){try{localStorage.setItem('pulse1',JSON.stringify(S))}catch{toast(t('Storage unavailable','التخزين غير متاح'))}
- if(revision!==null&&JSON.stringify(S.keys)!==synced){clearTimeout(pushTimer);pushTimer=setTimeout(pushKeys,1500)}}
+ if(revision!==null&&JSON.stringify(S.keys)!==synced)pushKeys()}
 function toast(msg){clearTimeout(notice);$('#toast').textContent=msg;$('#toast').className='show';notice=setTimeout(()=>$('#toast').className='',3800)}
 const paths=['M3 10L12 3l9 7v11h-6v-7H9v7H3z','M5 4h16v15q0 2-2 2H5q-2 0-2-2V8h2v11M9 8h8M9 12h8M9 16h5','M4 20v-7h3v7zM11 20V4h3v16zM18 20V9h3v11z','M6 2h8l5 5v15H5V2h1M14 2v6h5M9 12h6M9 16h6','M9 4l1-2h4l1 2 3 1 2 1 2 4-2 2 1 4-3 3-3-1-1 4h-4l-1-4-3 1-3-3 1-4-2-2 2-4 2-1zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0','M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11','M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6','M12 5v14M5 12h14','M4 8h5m4 0h7M4 16h9m4 0h3M13 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 16a2 2 0 1 1-4 0 2 2 0 1 1 4 0','M16 10a6 6 0 1 1-12 0 6 6 0 1 1 12 0M15 15l6 6','M6 3h12v18l-6-4-6 4z','M6 6l12 12M6 18L18 6','M7 4v16l13-8z','M8 5v14M16 5v14','M2 12h5l3-9 4 18 3-9h5','M9 4L6 20M18 4l-3 16M4 9h17M3 15h17','M12 2v13m-5-5 5 5 5-5M4 16v5h16v-5','M12 3v2m0 14v2M3 12h2m14 0h2M6 6l1 1m10 10 1 1M6 18l1-1M17 7l1-1M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0']
 function icon(i){return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[i]+'"/></svg>'}
@@ -71,7 +71,7 @@ function removeKey(i){S.keys.splice(i,1);render()}
 function edit(i){
  let k=S.keys[i]
  modal.innerHTML='<form><h2>'+esc(k.v||t('Keyword settings','إعدادات الكلمة'))+'</h2>'+[[t('Match','المطابقة'),'mode',t(['Expanded','Exact'],['موسعة','حرفية'])],[t('Priority','الأولوية'),'priority',t(['Low','Normal','High'],['منخفضة','عادية','عالية'])],[t('Source','المصدر'),'source',t(sources,arabic)]].map(([l,f,o])=>'<label>'+l+'<select name="'+f+'">'+(f=='source'?'<option value="-1">'+t('All','الكل')+'</option>':'')+options(o,k[f])+'</select></label>').join('')+[[t('Folder','المجلد'),'group'],[t('Expanded aliases, comma separated','بدائل مفصولة بفاصلة'),'aliases'],[t('Exclude words','استبعاد كلمات'),'exclude']].map(([l,f])=>'<label>'+l+'<input name="'+f+'" value="'+esc(k[f])+'"></label>').join('')+'<div class="actions"><button type=button onclick="modal.close()">'+t('Cancel','إلغاء')+'</button><button class="primary">'+t('Save','حفظ')+'</button></div></form>'
- modal.querySelector('form').onsubmit=e=>{e.preventDefault();Object.assign(k,Object.fromEntries(new FormData(e.target)));modal.close();render()};modal.showModal()
+ modal.querySelector('form').onsubmit=e=>{e.preventDefault();Object.assign(k,Object.fromEntries(new FormData(e.target)));for(const f of ['mode','priority','source'])k[f]=Number(k[f]);modal.close();render()};modal.showModal()
 }
 function jump(i){go(1);$('#a'+i)?.scrollIntoView({block:'center'})}
 function empty(){return '<p class="sp">'+t('No matches in the available archive. Coverage is incomplete.','لا توجد نتائج في الأرشيف المتاح. التغطية غير مكتملة.')+'</p>'}
@@ -131,17 +131,30 @@ function csv(){const link=document.createElement('a');link.href=URL.createObject
 function settings(){return '<div class="list stack"><h1>'+t('Settings','الإعدادات')+'</h1><section class="stack"><h2>'+t('Workspace','مساحة العمل')+'</h2><p>'+(local?t('Keywords are synced with the server. Report selections stay in this browser. Push notifications are not available.','تُزامن الكلمات مع الخادم. تبقى اختيارات التقارير في هذا المتصفح. التنبيهات غير متاحة.'):t('Keywords and report selections are saved in this browser only. Priority is a preference. Push and cloud sync are offline.','تُحفظ الكلمات واختيارات التقارير في هذا المتصفح فقط. الأولوية تفضيل محفوظ. التنبيهات والمزامنة غير متصلة.'))+'</p>'+btn('S.ar=!S.ar;render()',t('العربية','English'),null,'outline')+btn('S.dark=!S.dark;render()',t('Switch theme','تغيير المظهر'),5,'outline')+'</section>'+access()+'</div>'}
 function access(){return '<section class="stack"><h2>'+t('Server access','الوصول إلى الخادم')+'</h2><p>'+statusText()+'</p>'+(token?btn('disconnect()',t('Disconnect this browser','فصل هذا المتصفح'),11,'outline'):'<form onsubmit="connect(event)" class="stack"><label>'+t('Access key','مفتاح الوصول')+'<input type=password name=key autocomplete=current-password minlength=24 required></label><button class="primary">'+t('Connect','اتصال')+'</button></form>')+'</section>'}
 function connect(e){e.preventDefault();token=e.target.key.value.trim();localStorage.setItem('pulseToken',token);S.run=true;sync().then(render)}
-function disconnect(){clearTimeout(pushTimer);token=link='';localStorage.removeItem('pulseToken');local=false;live=[];scan=null;revision=known=null;fresh.clear();render()}
+function disconnect(){token=link='';delete S.synced;delete S.sent;delete S.revision;synced='';localStorage.removeItem('pulseToken');local=false;live=[];scan=null;revision=known=null;fresh.clear();render()}
 async function api(path,options={}){
  const r=await fetch(path,{cache:'no-store',...options,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}})
  if(!r.ok)throw Object.assign(Error(),{status:r.status})
  return r.json()
 }
-function adopt(data){revision=data.revision;S.keys=data.keys;synced=JSON.stringify(data.keys)}
+// What the server last confirmed is kept in the browser, so a change that never reached it is sent on the next visit.
+function remember(rev,body){revision=S.revision=rev;synced=S.synced=body;delete S.sent;localStorage.setItem('pulse1',JSON.stringify(S))}
+function adopt(data){S.keys=data.keys;remember(data.revision,JSON.stringify(data.keys))}
+// Sent at once and one at a time; keepalive lets the request finish after the app is closed.
 async function pushKeys(){
+ if(pushing)return
+ pushing=true
  const body=JSON.stringify(S.keys)
- try{revision=(await api('/api/keywords',{method:'PUT',body:JSON.stringify({revision,keys:S.keys})})).revision;synced=body;sync()}
- catch(e){if(e.status==409){adopt(await api('/api/keywords'));render();toast(t('Keywords were updated on another device','تم تحديث الكلمات من جهاز آخر'))}else toast(t('Keywords not saved on the server','تعذر حفظ الكلمات على الخادم'))}
+ try{
+  S.sent=body;localStorage.setItem('pulse1',JSON.stringify(S))
+  remember((await api('/api/keywords',{method:'PUT',keepalive:true,body:JSON.stringify({revision,keys:JSON.parse(body)})})).revision,body)
+  pushing=false
+  if(JSON.stringify(S.keys)!==synced)return pushKeys()
+  sync()
+ }catch(e){
+  pushing=false
+  if(e.status==409){adopt(await api('/api/keywords'));render();toast(t('Keywords were updated on another device','تم تحديث الكلمات من جهاز آخر'))}else toast(t('Keywords not saved on the server','تعذر حفظ الكلمات على الخادم'))
+ }
 }
 async function sync(){
  if(!token||syncing)return
@@ -151,8 +164,11 @@ async function sync(){
  const keys=await api('/api/keywords')
  if(revision===null){
   // A never-edited server takes this browser's keywords; otherwise the server list wins.
-  if(keys.revision==0){revision=0;await pushKeys()}else{adopt(keys);changed=true}
- }else if(keys.revision!==revision&&JSON.stringify(S.keys)===synced){adopt(keys);changed=true}
+  // An unsent change from the last visit wins, unless another device has changed the list since.
+  const unsent=S.synced&&JSON.stringify(S.keys)!==S.synced&&(keys.revision===S.revision||JSON.stringify(keys.keys)===S.sent)
+  if(keys.revision==0||unsent){revision=keys.revision;await pushKeys()}else{adopt(keys);changed=true}
+ }else if(JSON.stringify(S.keys)!==synced)await pushKeys()
+ else if(keys.revision>revision){adopt(keys);changed=true}
  const [data,runs]=await Promise.all([api('/api/news'),api('/api/scan')])
  scan=runs;local=true;link='ok'
  if(known===null||S.run){

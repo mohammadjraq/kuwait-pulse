@@ -7,7 +7,7 @@ import gdelt
 import social
 import websearch
 from clip import find
-from matching import matches, variants
+from matching import matches, norm, variants
 from sources import (RSS, MORE_RSS, SITEMAPS, WEBSITES, BLOCKED, listing_urls, read_wasat, PDF_INDEX, UNAVAILABLE, LIMITED, NAMES, disabled, fetch, parse_rss, sitemap_urls,
                      read_article, pdf_links, local)
 from store import TZ, db, beat, attempt, save_page, get_keywords, now, canonical
@@ -315,6 +315,13 @@ def needs_work(coverage):
             or waiting and websearch.state() == 'enabled')
 
 
+def searching(term):
+    """False once the keyword is switched off or deleted. Read each time: it can change mid-run."""
+    with db() as c:
+        _, keys = get_keywords(c)
+    return any(k['on'] and norm(k['v']) == term for k in keys)
+
+
 def backfill_once(**kwargs):
     with db() as c:
         get_keywords(c)
@@ -322,14 +329,15 @@ def backfill_once(**kwargs):
         jobs = c.execute("SELECT term, keyword, coverage FROM jobs ORDER BY coverage!='{}', created").fetchall()
     for term, keyword, coverage in jobs:
         coverage = json.loads(coverage)
-        if needs_work(coverage):
+        if needs_work(coverage) and searching(term):
             beat('backfill', 'running', 'keyword backfill')
             run_backfill(term, json.loads(keyword), coverage, **kwargs)
 
 
 def new_keyword():
     with db() as c:
-        return bool(c.execute("SELECT 1 FROM jobs WHERE coverage='{}'").fetchone())
+        jobs = [t for t, in c.execute("SELECT term FROM jobs WHERE coverage='{}'")]
+    return any(map(searching, jobs))
 
 
 def run_agent():
