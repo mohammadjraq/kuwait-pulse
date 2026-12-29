@@ -449,12 +449,12 @@ class GoogleAgent(Isolated):
     def feed(self):
         return self.client.get('/api/news', headers=AUTH).json()['articles']
 
-    def test_past_24_hours_once_per_keyword_and_no_duplicates(self):
+    def test_past_hour_once_per_keyword_and_no_duplicates(self):
         self.add('https://a.example/story', 'Kuwait launches a new food security plan')
         self.add('https://www.a.example/story/amp?utm_source=x', 'Kuwait launches a new food security plan')
         self.add('https://b.example/copy', 'Kuwait launches a new food security plan')
         self.assertEqual(self.run_agent()['new'], 1)
-        self.assertEqual(self.requests, [dict(q='Food security', gl='kw', location='Kuwait', hl='en', tbs='qdr:d',
+        self.assertEqual(self.requests, [dict(q='Food security', gl='kw', location='Kuwait', hl='en', tbs='qdr:h',
                                               num=10, page=1)])
         self.assertEqual(self.run_agent()['new'], 0)
         [article] = self.feed()

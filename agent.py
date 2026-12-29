@@ -1,8 +1,8 @@
 """Hourly Google search agent: one background worker for every enabled keyword.
 
 For each keyword it does what a person does on Google: type it exactly as saved, choose
-Tools > Past 24 hours, read the result pages, and keep what has not been collected before.
-Google is queried through Serper (serper.dev); `tbs=qdr:d` is Google's own Past 24 hours filter.
+Tools > Past hour, read the result pages, and keep what has not been collected before.
+Google is queried through Serper (serper.dev); `tbs=qdr:h` is Google's own Past hour filter.
 A Railway cron job asks for a run through POST /api/agent/run; this worker carries it out.
 """
 import json, logging, os, re, time
@@ -227,7 +227,7 @@ class Refused(Exception):
 
 def request_body(query, page):
     arabic = re.search('[\u0600-\u06ff]', query)
-    return dict(q=query, gl='kw', location='Kuwait', hl='ar' if arabic else 'en', tbs='qdr:d', num=10, page=page)
+    return dict(q=query, gl='kw', location='Kuwait', hl='ar' if arabic else 'en', tbs='qdr:h', num=10, page=page)
 
 
 def reserve(term, page):
