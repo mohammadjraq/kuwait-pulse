@@ -9,11 +9,13 @@ COMMANDS = {
     'monitor': ['workers.py', 'monitor'],
     'scanner': ['workers.py', 'scanner'],
     'backfill': ['workers.py', 'backfill'],
+    'agent': ['workers.py', 'agent'],
 }
 # Each process gets only the secrets it uses.
 SECRETS = {'OPENAI_API_KEY': {'api', 'monitor', 'backfill'}, 'YOUTUBE_API_KEY': {'api', 'monitor'},
            'X_BEARER_TOKEN': {'api', 'monitor'},
-           'INSTAGRAM_ACCESS_TOKEN': {'api', 'monitor'}, 'ADMIN_TOKEN': {'api'}}
+           'INSTAGRAM_ACCESS_TOKEN': {'api', 'monitor'}, 'ADMIN_TOKEN': {'api'},
+           'SERPER_API_KEY': {'api', 'agent'}, 'AGENT_TOKEN': {'api'}}
 
 
 def drop_privileges():

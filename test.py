@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 import httpx, fitz
 from fastapi.testclient import TestClient
-import backend, gdelt, social, sources, store, websearch, workers
+import agent, backend, cron, gdelt, social, sources, store, websearch, workers
 from clip import norm as clip_norm, find
 from matching import matches, norm
 from scan import next_scan, TZ
@@ -15,6 +15,7 @@ os.environ.pop('YOUTUBE_API_KEY', None)
 os.environ.pop('X_BEARER_TOKEN', None)
 os.environ.pop('INSTAGRAM_ACCESS_TOKEN', None)
 os.environ['GDELT_SEARCH_ENABLED'] = 'false'
+os.environ.pop('SERPER_API_KEY', None)
 AUTH = {'Authorization': 'Bearer ' + TOKEN}
 TODAY = datetime.now(TZ).date()
 
@@ -412,6 +413,86 @@ class FreeWeb(Isolated):
                 gdelt.poll(client)
         queries = [r.url.params['query'] for r in self.requests]
         self.assertGreater(len(queries), len(set(queries)))
+
+
+class GoogleAgent(Isolated):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, {'SERPER_API_KEY': 'k', 'AGENT_TOKEN': 'a' * 32,
+                                               'AGENT_MIN_INTERVAL_SECONDS': '0', 'AGENT_UPDATE_CHECK_HOURS': '1'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.text = ' '.join(f'word{n}' for n in range(80)) + ' food security plan for Kuwait'
+        self.pages, self.results, self.requests, self.fail = {}, [], [], 0
+        self.keys(store.keyword('Food security'), store.keyword('food  security'),
+                  {**store.keyword('PAFN'), 'on': False})
+
+    def keys(self, *keys):
+        with store.db() as c:
+            revision, _ = store.get_keywords(c)
+            store.set_keywords(c, revision, list(keys))
+
+    def add(self, url, title, text=None):
+        self.pages[url] = page(title, text or self.text)
+        self.results.append(dict(link=url, title=title, snippet='snippet', date='2 hours ago'))
+
+    def run_agent(self):
+        def handle(request):
+            self.requests.append(json.loads(request.content))
+            if self.fail:
+                self.fail -= 1
+                return httpx.Response(503)
+            return httpx.Response(200, json={'organic': self.results})
+        return agent.run_once(httpx.Client(transport=httpx.MockTransport(handle)),
+                              fetcher=lambda url, *a: self.pages[url], sleep=lambda s: None)
+
+    def feed(self):
+        return self.client.get('/api/news', headers=AUTH).json()['articles']
+
+    def test_past_24_hours_once_per_keyword_and_no_duplicates(self):
+        self.add('https://a.example/story', 'Kuwait launches a new food security plan')
+        self.add('https://www.a.example/story/amp?utm_source=x', 'Kuwait launches a new food security plan')
+        self.add('https://b.example/copy', 'Kuwait launches a new food security plan')
+        self.assertEqual(self.run_agent()['new'], 1)
+        self.assertEqual(self.requests, [dict(q='Food security', gl='kw', location='Kuwait', hl='en', tbs='qdr:d',
+                                              num=10, page=1)])
+        self.assertEqual(self.run_agent()['new'], 0)
+        [article] = self.feed()
+        self.assertEqual(article[5], ['Food security', 'food  security'])
+        self.assertFalse(article[8]['undated'])
+
+    def test_new_keywords_join_and_disabled_ones_leave(self):
+        self.keys(store.keyword('PAFN'), {**store.keyword('Food security'), 'on': False})
+        self.run_agent()
+        self.assertEqual([r['q'] for r in self.requests], ['PAFN'])
+
+    def test_a_changed_article_is_marked_updated(self):
+        self.add('https://a.example/story', 'Kuwait launches a new food security plan', self.text * 2)
+        self.run_agent()
+        with store.db() as c:
+            c.execute("UPDATE agent_seen SET checked='2026-01-01T00:00:00+03:00'")
+        self.pages['https://a.example/story'] = page('Kuwait launches a new food security plan',
+                                                     'food security ' + ' '.join(f'other{n}' for n in range(90)))
+        self.assertEqual(self.run_agent()['updated'], 1)
+        self.assertTrue(self.feed()[0][8]['updated'])
+
+    def test_failures_are_retried_and_logged(self):
+        self.fail = 4  # three tries, then one more in the second pass
+        self.assertEqual(self.run_agent()['status'], 'ok')
+        self.assertEqual(len(self.requests), 5)
+        self.assertEqual(self.client.get('/api/agent/log', headers=AUTH).json()[0]['status'], 'ok')
+
+    def test_daily_limit_stops_the_run(self):
+        with mock.patch.dict(os.environ, {'SERPER_DAILY_LIMIT': '0'}):
+            self.assertEqual(self.run_agent()['status'], 'stopped: daily search limit reached')
+
+    def test_the_cron_token_can_only_start_a_run(self):
+        token = {'Authorization': 'Bearer ' + 'a' * 32}
+        self.assertEqual(self.client.post('/api/agent/run').status_code, 401)
+        self.assertEqual(self.client.post('/api/agent/run', headers=token).status_code, 202)
+        self.assertEqual(self.client.get('/api/news', headers=token).status_code, 401)
+        self.assertTrue(agent.take_request())
+        self.assertFalse(agent.take_request())
 
 
 @unittest.skipUnless(shutil.which('tesseract'), 'tesseract not installed (runs in the Docker image)')

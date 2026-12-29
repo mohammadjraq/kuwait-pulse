@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+import agent
 import gdelt
 import social
 import websearch
@@ -13,7 +14,7 @@ from sources import NAMES, UNAVAILABLE, LIMITED, RSS, WEBSITES, PDF_INDEX, disab
 from store import TZ, db, get_keywords, set_keywords, matched_articles
 
 app = FastAPI(title='Kuwait Pulse', docs_url=None, redoc_url=None, openapi_url=None)
-WORKERS = ('monitor', 'scanner', 'backfill')
+WORKERS = ('monitor', 'scanner', 'backfill', 'agent')
 
 
 def owner(authorization: str = Header('')):
@@ -141,6 +142,29 @@ def search_now(body: Term):
     if result['status'].startswith('paused'):
         raise HTTPException(429, result['status'])
     return result
+
+
+def scheduler(authorization: str = Header('')):
+    """The cron job holds AGENT_TOKEN, which can start a search run and nothing else."""
+    token = os.getenv('AGENT_TOKEN', '')
+    if len(token) >= 24 and hmac.compare_digest(authorization.encode(), f'Bearer {token}'.encode()):
+        return
+    owner(authorization)
+
+
+@app.post('/api/agent/run', status_code=202, dependencies=[Depends(scheduler)])
+def run_agent():
+    if not agent.configured():
+        raise HTTPException(503, 'SERPER_API_KEY is not set')
+    agent.request_run()
+    return dict(status='queued')
+
+
+@app.get('/api/agent/log', dependencies=api)
+def agent_log():
+    """Internal execution log of the hourly Google search agent."""
+    with db() as c:
+        return agent.log(c)
 
 
 @app.get('/desk')

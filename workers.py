@@ -1,7 +1,8 @@
-"""Background workers: `python workers.py monitor|scanner|backfill`."""
+"""Background workers: `python workers.py monitor|scanner|backfill|agent`."""
 import fcntl, hashlib, json, logging, os, sys, time
 from datetime import datetime, timedelta
 from pathlib import Path
+import agent
 import gdelt
 import social
 import websearch
@@ -331,7 +332,24 @@ def new_keyword():
         return bool(c.execute("SELECT 1 FROM jobs WHERE coverage='{}'").fetchone())
 
 
+def run_agent():
+    """Sleeps until the cron job asks for a run, so searches happen exactly on its schedule."""
+    state, detail = 'idle', 'waiting for the hourly trigger'
+    while True:
+        try:
+            if agent.take_request():
+                result = agent.run_once(heartbeat=lambda d: beat('agent', 'running', d))
+                state, detail = 'idle', f"last run: {result['status']}"
+        except Exception as exc:
+            logging.exception('agent cycle failed')
+            state, detail = 'error', type(exc).__name__
+        beat('agent', state, detail)
+        time.sleep(5)
+
+
 def run(name):
+    if name == 'agent':
+        run_agent()
     while True:
         try:
             if name == 'monitor':
@@ -362,6 +380,6 @@ def run(name):
 
 if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
-    if len(sys.argv) != 2 or sys.argv[1] not in ('monitor', 'scanner', 'backfill'):
-        sys.exit('usage: python workers.py monitor|scanner|backfill')
+    if len(sys.argv) != 2 or sys.argv[1] not in ('monitor', 'scanner', 'backfill', 'agent'):
+        sys.exit('usage: python workers.py monitor|scanner|backfill|agent')
     run(sys.argv[1])

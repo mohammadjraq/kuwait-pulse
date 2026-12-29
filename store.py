@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS calls(id INTEGER PRIMARY KEY, at TEXT, day TEXT, term
   input_tokens INTEGER, output_tokens INTEGER, searches INTEGER);
 CREATE TABLE IF NOT EXISTS social_calls(id INTEGER PRIMARY KEY, platform TEXT, term TEXT, at TEXT, status TEXT,
   items INTEGER, newest TEXT);
+CREATE TABLE IF NOT EXISTS agent_seen(normal TEXT PRIMARY KEY, url TEXT, key TEXT, checked TEXT);
+CREATE TABLE IF NOT EXISTS agent_meta(key TEXT PRIMARY KEY, site TEXT, image TEXT, undated INTEGER, updated TEXT);
+CREATE TABLE IF NOT EXISTS agent_searches(id INTEGER PRIMARY KEY, at TEXT, day TEXT, term TEXT, page INTEGER, status TEXT,
+  results INTEGER);
+CREATE TABLE IF NOT EXISTS agent_runs(id INTEGER PRIMARY KEY, started TEXT, finished TEXT, status TEXT, keywords INTEGER,
+  searches INTEGER, added INTEGER, updated INTEGER, duplicates INTEGER, errors TEXT);
+CREATE TABLE IF NOT EXISTS agent_trigger(id INTEGER PRIMARY KEY CHECK(id=1), requested TEXT);
 CREATE TABLE IF NOT EXISTS workers(name TEXT PRIMARY KEY, beat TEXT, state TEXT, detail TEXT);
 """
 
@@ -124,6 +131,11 @@ def matched_articles(c, limit=2000):
     hits = {}
     for key, term in c.execute('SELECT key, term FROM web_hits'):
         hits.setdefault(key, set()).add(term)
+    meta = {key: dict(name=site or '', image=image or '', undated=bool(undated), updated=updated or '')
+            for key, site, image, undated, updated in c.execute('SELECT key, site, image, undated, updated FROM agent_meta')}
+    # Anything a Google search returned gets the fuller card, even if another reader stored it first.
+    for key, in c.execute('SELECT DISTINCT key FROM agent_seen'):
+        meta.setdefault(key, dict(name='', image='', undated=False, updated=''))
     out = []
     rows = c.execute('SELECT key, url, source, published, title, summary, body, clean, origin, found FROM pages '
                      'ORDER BY published DESC')
@@ -132,13 +144,15 @@ def matched_articles(c, limit=2000):
         for k in keys:
             if not k['on']:
                 continue
-            web = norm(k['v']) in hits.get(key, ()) and matches(source, title, '', {**k, 'mode': 0, 'v': title, 'aliases': ''})
+            web = norm(k['v']) in hits.get(key, ()) and matches(source, title, f'{summary} {body}',
+                                                              {**k, 'mode': 0, 'v': title, 'aliases': ''}, clean)
             if web or matches(source, title, f'{summary} {body}', k, clean):
                 terms.append(k['v'])
                 found_keys.append(k)
         if terms:
             summary = summary or excerpt(body, found_keys)
-            out.append([source, published, title, summary, url, terms, origin, found])
+            out.append([source, published, title, summary, url, terms, origin, found]
+                       + ([meta[key]] if key in meta else []))
             if len(out) == limit:
                 break
     return out
