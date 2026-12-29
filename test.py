@@ -13,6 +13,7 @@ TOKEN = 'test-token-' + 'x' * 32
 # Tests never reach the social platforms with real keys.
 os.environ.pop('YOUTUBE_API_KEY', None)
 os.environ.pop('X_BEARER_TOKEN', None)
+os.environ.pop('INSTAGRAM_ACCESS_TOKEN', None)
 os.environ['GDELT_SEARCH_ENABLED'] = 'false'
 AUTH = {'Authorization': 'Bearer ' + TOKEN}
 TODAY = datetime.now(TZ).date()
@@ -329,7 +330,7 @@ class Social(Isolated):
         self.keys()
         social.poll(self.platforms())
         self.assertEqual(self.requests, [])
-        self.assertEqual(self.feed().json()['social'], {'youtube': {'state': 'no key'}, 'x': {'state': 'no key'}})
+        self.assertEqual(self.feed().json()['social'], {p: {'state': 'no key'} for p in ('youtube', 'x', 'instagram')})
 
     def test_matching_posts_reach_the_feed_once_per_interval(self):
         self.keys()
@@ -348,6 +349,24 @@ class Social(Isolated):
         self.assertEqual(len(self.requests), 6)
         self.assertNotIn('secret', ''.join(str(r.url) for r in self.requests))
         self.assertEqual(self.requests[-1].url.params['since_id'], '9')
+
+    def test_instagram_searches_hashtags(self):
+        self.keys()
+        seen = []
+
+        def handle(request):
+            seen.append(request)
+            if request.url.path.endswith('/ig_hashtag_search'):
+                return httpx.Response(200, json={'data': [{'id': '17'}]})
+            return httpx.Response(200, json={'data': [{'id': '1', 'caption': '#FoodSecurity plan', 'permalink':
+                                  'https://www.instagram.com/p/abc/', 'timestamp': '2026-12-28T10:00:00+0000'}]})
+        with mock.patch.dict(os.environ, {'INSTAGRAM_ACCESS_TOKEN': 'secret-token', 'INSTAGRAM_USER_ID': '5'}):
+            social.poll(httpx.Client(transport=httpx.MockTransport(handle)))
+            body = self.feed()
+        self.assertEqual(seen[0].url.params['q'], 'Foodsecurity')
+        self.assertEqual(body.json()['articles'][0][1], '2026-12-28T13:00')
+        self.assertNotIn('secret', body.text + ''.join(str(r.url) for r in seen))
+        self.assertEqual(social.hashtags(store.keyword('سلامة الغذاء')), ['سلامة_الغذاء'])
 
     def test_failures_are_reported_without_secrets(self):
         self.keys()

@@ -9,7 +9,7 @@ Choose Feed, select items and use Export PDF. The report editor supports custom 
 
 ## Social media
 
-The monitor searches YouTube (`YOUTUBE_API_KEY`) and X (`X_BEARER_TOKEN`) for each enabled keyword and its aliases. A platform without a key is skipped, and the Feed says so. Posts appear only when their own text matches. YouTube looks back 30 days, X 7 days. Limits are in `.env.example`. X bills per post read. Instagram, TikTok and Facebook offer no platform-wide keyword search and are not covered.
+The monitor searches YouTube (`YOUTUBE_API_KEY`) X (`X_BEARER_TOKEN`) and Instagram (`INSTAGRAM_ACCESS_TOKEN` with `INSTAGRAM_USER_ID`) for each enabled keyword and its aliases. A platform without its keys is skipped. Posts appear only when their own text matches. YouTube looks back 30 days, X 7 days. Limits are in `.env.example`. X bills per post read. Instagram searches hashtags only: public posts from the last 24 hours, at most 30 different hashtags a week, and it needs Meta App Review for Instagram Public Content Access. TikTok and Facebook offer no platform-wide keyword search and are not covered.
 
 ## Web search
 

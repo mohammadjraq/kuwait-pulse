@@ -12,7 +12,8 @@ COMMANDS = {
 }
 # Each process gets only the secrets it uses.
 SECRETS = {'OPENAI_API_KEY': {'api', 'monitor', 'backfill'}, 'YOUTUBE_API_KEY': {'api', 'monitor'},
-           'X_BEARER_TOKEN': {'api', 'monitor'}, 'ADMIN_TOKEN': {'api'}}
+           'X_BEARER_TOKEN': {'api', 'monitor'},
+           'INSTAGRAM_ACCESS_TOKEN': {'api', 'monitor'}, 'ADMIN_TOKEN': {'api'}}
 
 
 def drop_privileges():
