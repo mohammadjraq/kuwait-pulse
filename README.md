@@ -17,7 +17,7 @@ The monitor searches the web for free through the [GDELT](https://www.gdeltproje
 
 ## Hourly Google search
 
-A Railway cron service runs `python cron.py` every hour (`0 * * * *`). It asks the backend (`POST /api/agent/run`), whose `agent` worker searches Google through [Serper](https://serper.dev) for each enabled keyword exactly as typed, with Google's Past 24 hours filter and Kuwait as the location. A keyword shared by several entries is searched once. Aliases and the source setting do not change the query.
+A Railway cron service runs `python cron.py` every hour (`0 * * * *`). It asks the backend (`POST /api/agent/run`), whose `agent` worker searches Google through [Serper](https://serper.dev) for each enabled keyword exactly as typed, with Google's Past hour filter and Kuwait as the location. A keyword shared by several entries is searched once. Aliases and the source setting do not change the query.
 
 Each keyword gets up to `SERPER_MAX_PAGES` result pages; the next page is read only while the current one is full and has something new. New pages are read for their headline, date and image. A result is dropped as a duplicate when its address, or its headline or text within a few days, matches a stored article. A returning article that changed substantially is marked Updated, when Google returns it again. Failed searches are retried. `GET /api/agent/log` (access key) lists past runs. Results stay in SQLite until the database is cleared. Google results are only as complete as the search provider returns, and login-walled social posts show Google's snippet only.
 
