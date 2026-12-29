@@ -24,10 +24,17 @@ function matches(a,k){
 const same=u=>{try{u=decodeURI(u)}catch{}return u.replace('://www.','://').replace(/\/$/,'')}
 function articles(){return [...new Map([...archive,...live].map(a=>[same(a[4]),a])).values()].sort((a,b)=>b[1].localeCompare(a[1]))}
 function hits(){return articles().filter(a=>S.keys.some(k=>matches(a,k)))}
-function stamp(a){return new Date(a[1]+'+03:00').toLocaleString(t('en-GB','ar-KW'),{timeZone:'Asia/Kuwait',day:'numeric',month:'short',year:'numeric',...(a[6]=='pdf'?{}:{hour:'2-digit',minute:'2-digit',hour12:false})})}
+// A result with no publication date shows when it was found, and says so.
+function stamp(a){if(a[8]?.undated)return discovered(a);return new Date(a[1]+'+03:00').toLocaleString(t('en-GB','ar-KW'),{timeZone:'Asia/Kuwait',day:'numeric',month:'short',year:'numeric',...(a[6]=='pdf'?{}:{hour:'2-digit',minute:'2-digit',hour12:false})})}
 // Minutes since publication, shown for the last hour. PDF pages only carry a date.
-function ago(a){const m=Math.floor((Date.now()-new Date(a[1]+'+03:00'))/60000);return a[6]!='pdf'&&m>=0&&m<60?(m?t(m+' min ago','قبل '+m+' د'):t('just now','الآن'))+' · ':''}
-const publisher=a=>a[0]==10?new URL(a[4]).hostname.replace(/^www\./,''):outlet(a[0])
+function ago(a){const m=Math.floor((Date.now()-new Date(a[1]+'+03:00'))/60000);return a[6]!='pdf'&&!a[8]?.undated&&m>=0&&m<60?(m?t(m+' min ago','قبل '+m+' د'):t('just now','الآن'))+' · ':''}
+const publisher=a=>a[0]==10?a[8]?.name||new URL(a[4]).hostname.replace(/^www\./,''):outlet(a[0])
+// Extra details of Google search results (a[8]): logo, image, keyword, discovery time and updates.
+const logo=a=>a[8]?'<img alt="" referrerpolicy=no-referrer onerror="this.remove()" src="https://www.google.com/s2/favicons?sz=64&domain='+encodeURIComponent(new URL(a[4]).hostname)+'">':''
+const picture=a=>a[8]?.image?'<img class="featured" alt="" loading=lazy referrerpolicy=no-referrer onerror="this.remove()" src="'+esc(a[8].image)+'">':''
+const discovered=a=>t('Found ','اكتُشف ')+new Date(a[7]).toLocaleString(t('en-GB','ar-KW'),{timeZone:'Asia/Kuwait',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hour12:false})
+const when=a=>ago(a)+stamp(a)+(a[8]&&!a[8].undated?' · '+discovered(a):'')
+const matched=a=>a[8]?'<p class="matched">'+S.keys.filter(k=>matches(a,k)).map(k=>'<mark dir=auto>'+esc(k.v)+'</mark>').join(' ')+'</p>':''
 function options(list,val){return list.map((x,i)=>'<option value="'+i+'" '+(i==val?'selected':'')+'>'+esc(x)+'</option>').join('')}
 function go(i){page=i;render();scrollTo(0,0)}
 function render(){
@@ -109,7 +116,7 @@ function feedIcon(a){
 function cards(){const rows=hits()
  return '<b>'+rows.length+t(' results',' نتائج')+'</b>'+(rows.map(a=>{
  let [s,d,h,p,url]=a,i=articles().indexOf(a)
- return '<article id=a'+i+'><div class="between"><div class="row"><input aria-label="Select" type=checkbox '+(selected.includes(url)?'checked':'')+' onchange="choose('+i+')"><span class="tile">'+sources[s].split(' ').map(w=>w[0]).join('')+'</span><b dir="auto">'+esc(publisher(a))+'</b>'+feedIcon(a)+(fresh.has(url)?'<span class="badge">'+t('New','جديد')+'</span>':'')+'</div>'+ib('bookmark('+i+')',10,t('Bookmark','حفظ'),S.saved.includes(url)?'primary':'')+'</div><h2 class="sp" dir=auto>'+highlight(h)+'</h2><p dir=auto>'+highlight(p)+'</p><footer class="between"><span>'+esc(publisher(a))+' · '+ago(a)+stamp(a)+'</span><a target=_blank rel=noopener href="'+esc(url)+'">'+t('Original','المصدر')+'</a></footer></article>'}).join('')||empty())
+ return '<article id=a'+i+'><div class="between"><div class="row"><input aria-label="Select" type=checkbox '+(selected.includes(url)?'checked':'')+' onchange="choose('+i+')"><span class="tile">'+sources[s].split(' ').map(w=>w[0]).join('')+logo(a)+'</span><b dir="auto">'+esc(publisher(a))+'</b>'+feedIcon(a)+(fresh.has(url)?'<span class="badge">'+t('New','جديد')+'</span>':'')+(a[8]?.updated?'<span class="badge">'+t('Updated','محدّث')+'</span>':'')+'</div>'+ib('bookmark('+i+')',10,t('Bookmark','حفظ'),S.saved.includes(url)?'primary':'')+'</div>'+picture(a)+'<h2 class="sp" dir=auto>'+highlight(h)+'</h2><p dir=auto>'+highlight(p)+'</p>'+matched(a)+'<footer class="between"><span>'+esc(publisher(a))+' · '+when(a)+'</span><a target=_blank rel=noopener href="'+esc(url)+'">'+t('Original','المصدر')+'</a></footer></article>'}).join('')||empty())
 }
 function redraw(){$('#cards').innerHTML=cards();updateBar()}
 function toggle(arr,url){if(arr.includes(url))arr.splice(arr.indexOf(url),1);else arr.push(url)}

@@ -15,6 +15,12 @@ The monitor searches YouTube (`YOUTUBE_API_KEY`) X (`X_BEARER_TOKEN`) and Instag
 
 The monitor searches the web for free through the [GDELT](https://www.gdeltproject.org/) DOC API, one keyword per cycle. GDELT supplies links only. A page is stored when its own date and text are readable and it matches the keyword. It searches English text, so a keyword with only Arabic terms is skipped until it gets an English alias. GDELT limits requests per address and often refuses with HTTP 429, then the next cycle retries. The paid OpenAI search is optional and separate.
 
+## Hourly Google search
+
+A Railway cron service runs `python cron.py` every hour (`0 * * * *`). It asks the backend (`POST /api/agent/run`), whose `agent` worker searches Google through [Serper](https://serper.dev) for each enabled keyword exactly as typed, with Google's Past 24 hours filter and Kuwait as the location. A keyword shared by several entries is searched once. Aliases and the source setting do not change the query.
+
+Each keyword gets up to `SERPER_MAX_PAGES` result pages; the next page is read only while the current one is full and has something new. New pages are read for their headline, date and image. A result is dropped as a duplicate when its address, or its headline or text within a few days, matches a stored article. A returning article that changed substantially is marked Updated, when Google returns it again. Failed searches are retried. `GET /api/agent/log` (access key) lists past runs. Results stay in SQLite until the database is cleared. Google results are only as complete as the search provider returns, and login-walled social posts show Google's snippet only.
+
 ## Local pilot
 
 Run from this directory on an isolated Linux workstation with Python 3.12, curl, Tesseract 5, English and Arabic data and the standard tsv config. Use Node 22+ for JS tests. Verify publisher permissions before polling. Never expose this unauthenticated pilot on a network.
@@ -30,7 +36,7 @@ python backend.py once
 uvicorn backend:app --host 127.0.0.1 --port 8000
 ```
 
-Open http://127.0.0.1:8000/desk/ and start monitoring. Load a previously collected issue with the scan command below. In independent terminals, activate the same environment. Run only one instance of each worker.
+Open http://127.0.0.1:8000/desk/ and start monitoring. Load a previously collected issue with the scan command below. In independent terminals, activate the same environment. Run only one instance of each worker (`python workers.py agent` runs searches requested by the cron job).
 
 ```sh
 python backend.py rss
