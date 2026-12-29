@@ -1,9 +1,9 @@
-"""Keyword search on social platforms through their official APIs: YouTube and X.
+"""Keyword search on social platforms through their official APIs: YouTube, X and Instagram.
 
-A platform is searched only when its key is set. Posts are stored like any other page,
+A platform is searched only when its keys are set. Posts are stored like any other page,
 so they reach the feed only when the text they carry matches a keyword.
 """
-import html, json, logging, os
+import html, json, logging, os, re
 from datetime import datetime, timedelta, timezone
 import httpx
 from matching import norm, variants
@@ -12,9 +12,14 @@ from store import db, now, save_page, get_keywords, TZ
 
 YOUTUBE = 'https://www.googleapis.com/youtube/v3/'
 X_SEARCH = 'https://api.x.com/2/tweets/search/recent'
+INSTAGRAM = 'https://graph.facebook.com/'
 # name: (key variable, default seconds between searches per keyword, default requests per Kuwait day, lookback days)
 # YouTube's free quota covers about 100 searches a day. X bills per post read, and only reaches back 7 days.
-PLATFORMS = {'youtube': ('YOUTUBE_API_KEY', 7200, 90, 30), 'x': ('X_BEARER_TOKEN', 21600, 30, 7)}
+PLATFORMS = {'youtube': ('YOUTUBE_API_KEY', 7200, 90, 30), 'x': ('X_BEARER_TOKEN', 21600, 30, 7),
+             # Instagram only searches hashtags, over the last 24 hours, up to 30 different ones a week.
+             'instagram': ('INSTAGRAM_ACCESS_TOKEN', 21600, 100, 1)}
+# Settings a platform needs besides its key.
+ALSO = {'instagram': ('INSTAGRAM_USER_ID',)}
 
 
 def setting(name, default, minimum=0):
@@ -26,7 +31,7 @@ def interval(platform):
 
 
 def configured(platform):
-    return bool(os.getenv(PLATFORMS[platform][0]))
+    return all(os.getenv(name) for name in (PLATFORMS[platform][0], *ALSO.get(platform, ())))
 
 
 def phrases(keyword):
@@ -85,7 +90,36 @@ def x(client, keyword, since, newest):
     return rows, data.get('meta', {}).get('newest_id')
 
 
-SEARCH = {'youtube': youtube, 'x': x}
+def hashtags(keyword):
+    """Arabic tags join words with an underscore, English ones run them together."""
+    tags = (('_' if re.search('[\u0600-\u06ff]', p) else '').join(re.findall(r'\w+', p)) for p in phrases(keyword))
+    return list(dict.fromkeys(t for t in tags if t))
+
+
+def instagram(client, keyword, since, newest):
+    """(rows, None). Public posts carrying the keyword as a hashtag; Instagram has no free-text search."""
+    headers = {'Authorization': 'Bearer ' + os.environ['INSTAGRAM_ACCESS_TOKEN']}
+    user = os.environ['INSTAGRAM_USER_ID']
+    rows, errors, tags = [], [], hashtags(keyword)
+    for tag in tags:
+        try:
+            found = get(client, INSTAGRAM + 'ig_hashtag_search', headers=headers, params=dict(user_id=user, q=tag))
+            for hit in found.get('data', [])[:1]:
+                media = get(client, f"{INSTAGRAM}{hit['id']}/recent_media", headers=headers,
+                            params=dict(user_id=user, fields='id,caption,permalink,timestamp', limit=50))
+                for post in media.get('data', []):
+                    text = post.get('caption', '')
+                    if text and post.get('permalink') and post.get('timestamp'):
+                        rows.append((stamp(post['timestamp']), ' '.join(text.split())[:200], text[:600],
+                                     post['permalink'], text))
+        except RuntimeError as exc:
+            errors.append(exc)  # one refused hashtag must not hide the others
+    if errors and len(errors) == len(tags):
+        raise errors[0]
+    return rows, None
+
+
+SEARCH = {'youtube': youtube, 'x': x, 'instagram': instagram}
 
 
 def reserve(platform, term):
