@@ -415,6 +415,17 @@ class FreeWeb(Isolated):
         self.assertGreater(len(queries), len(set(queries)))
 
 
+class Paused(Isolated):
+    def test_a_switched_off_keyword_is_not_backfilled(self):
+        with store.db() as c:
+            store.get_keywords(c)
+            store.set_keywords(c, 0, [{**k, 'on': False} for k in store.get_keywords(c)[1]])
+        with mock.patch.object(workers, 'run_backfill') as run:
+            workers.backfill_once()
+            self.assertFalse(workers.new_keyword())
+        run.assert_not_called()
+
+
 class GoogleAgent(Isolated):
     def setUp(self):
         super().setUp()
