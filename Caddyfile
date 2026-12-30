@@ -37,6 +37,8 @@
 
 	handle {
 		root * {{.StaticFileRoot}}
+		# Phones otherwise keep running an old app.js after a deploy: always revalidate (unchanged files get a 304).
+		header Cache-Control "no-cache"
 		file_server {
 			hide .git
 			hide .env*
