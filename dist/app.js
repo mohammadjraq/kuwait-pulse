@@ -73,9 +73,11 @@ function edit(i){
  modal.innerHTML='<form><h2>'+esc(k.v||t('Keyword settings','إعدادات الكلمة'))+'</h2>'+[[t('Match','المطابقة'),'mode',t(['Expanded','Exact'],['موسعة','حرفية'])],[t('Priority','الأولوية'),'priority',t(['Low','Normal','High'],['منخفضة','عادية','عالية'])],[t('Source','المصدر'),'source',t(sources,arabic)]].map(([l,f,o])=>'<label>'+l+'<select name="'+f+'">'+(f=='source'?'<option value="-1">'+t('All','الكل')+'</option>':'')+options(o,k[f])+'</select></label>').join('')+[[t('Folder','المجلد'),'group'],[t('Expanded aliases, comma separated','بدائل مفصولة بفاصلة'),'aliases'],[t('Exclude words','استبعاد كلمات'),'exclude']].map(([l,f])=>'<label>'+l+'<input name="'+f+'" value="'+esc(k[f])+'"></label>').join('')+'<div class="actions"><button type=button onclick="modal.close()">'+t('Cancel','إلغاء')+'</button><button class="primary">'+t('Save','حفظ')+'</button></div></form>'
  modal.querySelector('form').onsubmit=e=>{e.preventDefault();Object.assign(k,Object.fromEntries(new FormData(e.target)));for(const f of ['mode','priority','source'])k[f]=Number(k[f]);modal.close();render()};modal.showModal()
 }
-function jump(i){go(1);$('#a'+i)?.scrollIntoView({block:'center'})}
+function jump(i){query='';go(1);$('#a'+i)?.scrollIntoView({block:'center'})}
 function empty(){return '<p class="sp">'+t('No matches in the available archive. Coverage is incomplete.','لا توجد نتائج في الأرشيف المتاح. التغطية غير مكتملة.')+'</p>'}
-function feed(){return '<div class="list"><div id="cards" class="list">'+cards()+'</div></div>'}
+let query=''
+function feed(){return '<div class="list"><input type=search class="sp" dir=auto aria-label="'+t('Search mentions','البحث في الإشارات')+'" placeholder="'+t('Search mentions','البحث في الإشارات')+'" value="'+esc(query)+'" oninput="query=this.value;redraw()"><div id="cards" class="list">'+cards()+'</div></div>'}
+function found(){return hits().filter(a=>norm(a[2]+a[3]+publisher(a)).includes(norm(query)))}
 function highlight(s){let html=esc(s);const values=S.keys.filter(k=>k.on&&k.v.trim()).map(k=>esc(k.v).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));return values.length?html.replace(new RegExp(values.join('|'),'gi'),'<mark>$&</mark>'):html}
 const feedIcons={
  website:['Website','موقع إلكتروني','<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.2" ry="9.5"/><path d="M3 12h18"/>'],
@@ -113,10 +115,10 @@ function feedIcon(a){
  const [en,ar,shape]=feedIcons[type],label=t(en,ar)
  return '<span class="feed-icon feed-'+type+'" role="img" aria-label="'+label+'" title="'+label+'"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+shape+'</svg></span>'
 }
-function cards(){const rows=hits()
+function cards(){const rows=found()
  return '<b>'+rows.length+t(' results',' نتائج')+'</b>'+(rows.map(a=>{
  let [s,d,h,p,url]=a,i=articles().indexOf(a)
- return '<article id=a'+i+'><div class="between"><div class="row"><input aria-label="Select" type=checkbox '+(selected.includes(url)?'checked':'')+' onchange="choose('+i+')"><span class="tile">'+sources[s].split(' ').map(w=>w[0]).join('')+logo(a)+'</span><b dir="auto">'+esc(publisher(a))+'</b>'+feedIcon(a)+(fresh.has(url)?'<span class="badge">'+t('New','جديد')+'</span>':'')+(a[8]?.updated?'<span class="badge">'+t('Updated','محدّث')+'</span>':'')+'</div>'+ib('bookmark('+i+')',10,t('Bookmark','حفظ'),S.saved.includes(url)?'primary':'')+'</div>'+picture(a)+'<h2 class="sp" dir=auto>'+highlight(h)+'</h2><p dir=auto>'+highlight(p)+'</p>'+matched(a)+'<footer class="between"><span>'+esc(publisher(a))+' · '+when(a)+'</span><a target=_blank rel=noopener href="'+esc(url)+'">'+t('Original','المصدر')+'</a></footer></article>'}).join('')||empty())
+ return '<article id=a'+i+'><div class="between"><div class="row"><input aria-label="Select" type=checkbox '+(selected.includes(url)?'checked':'')+' onchange="choose('+i+')"><span class="tile">'+sources[s].split(' ').map(w=>w[0]).join('')+logo(a)+'</span><b dir="auto">'+esc(publisher(a))+'</b>'+feedIcon(a)+(fresh.has(url)?'<span class="badge">'+t('New','جديد')+'</span>':'')+(a[8]?.updated?'<span class="badge">'+t('Updated','محدّث')+'</span>':'')+'</div>'+ib('bookmark('+i+')',10,t('Bookmark','حفظ'),S.saved.includes(url)?'primary':'')+'</div>'+picture(a)+'<h2 class="sp" dir=auto>'+highlight(h)+'</h2><p dir=auto>'+highlight(p)+'</p>'+matched(a)+'<footer class="between"><span>'+esc(publisher(a))+' · '+when(a)+'</span><a target=_blank rel=noopener href="'+esc(url)+'">'+t('Original','المصدر')+'</a></footer></article>'}).join('')||(query?'<p class="sp">'+t('No mentions match your search.','لا توجد إشارات تطابق بحثك.')+'</p>':empty()))
 }
 function redraw(){$('#cards').innerHTML=cards();updateBar()}
 function toggle(arr,url){if(arr.includes(url))arr.splice(arr.indexOf(url),1);else arr.push(url)}
