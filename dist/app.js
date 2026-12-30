@@ -46,7 +46,7 @@ function render(){
 const statusText=()=>local?t('Server monitoring • live','رصد الخادم • مباشر'):link=='denied'?t('Access key rejected','مفتاح الوصول مرفوض'):link=='offline'?t('Server offline • archive','الخادم غير متصل • الأرشيف'):t('Archive preview','معاينة الأرشيف')
 function home(){
  const news=hits()
- return '<div class="hero"><small class="row">'+icon(14)+statusText().toUpperCase()+'</small><h1>'+t('Keyword monitor','رصد الكلمات المفتاحية')+'</h1><p id="count">'+count()+'</p>'+btn('toggleRun()',S.run?t('Pause monitoring','إيقاف الرصد مؤقتاً'):t('Start monitoring','بدء الرصد'),S.run?13:12,'primary')+'</div><div class="grid"><section><div class="between"><div class="row"><h2>'+t('Keywords','الكلمات المفتاحية')+'</h2><span class="badge">'+S.keys.length+'</span></div>'+btn('allKeys()',S.keys.some(k=>k.on)?t('Pause all','إيقاف الكل'):t('Enable all','تفعيل الكل'),null,'link')+'</div>'+S.keys.map((k,i)=>'<div class="row keyword">'+icon(15)+'<input aria-label="'+t('Keyword','كلمة')+' '+(i+1)+'" placeholder="'+t('Enter keyword','أدخل كلمة')+'" value="'+esc(k.v)+'" oninput="S.keys['+i+'].v=this.value;refreshHome()" onchange="persist()" onkeydown="if(event.key===\'Enter\')this.blur()"><input class="switch" type=checkbox aria-label="'+t('Enabled','تفعيل')+'" '+(k.on?'checked':'')+' onchange="S.keys['+i+'].on=this.checked;render()">'+ib('edit('+i+')',8,t('Keyword settings','إعدادات الكلمة'))+ib('removeKey('+i+')',6,t('Delete','حذف'),'danger')+'</div><p class="found" id="found'+i+'">'+keyStatus(k)+'</p>').join('')+btn('addKey()',t('Add keyword','إضافة كلمة'),7,'add')+'</section><aside class="stack"><section><div class="between"><h2>'+t('Recent mentions','أحدث الإشارات')+'</h2>'+btn('go(1)',t('View feed','الأخبار'),null,'link')+'</div><div id="recent">'+recent(news)+'</div></section></aside></div>'
+ return '<div class="hero"><small class="row">'+icon(14)+statusText().toUpperCase()+'</small><h1>'+t('Keyword monitor','رصد الكلمات المفتاحية')+'</h1><p id="count">'+count()+'</p>'+btn('toggleRun()',S.run?t('Pause monitoring','إيقاف الرصد مؤقتاً'):t('Start monitoring','بدء الرصد'),S.run?13:12,'primary')+'</div><div class="grid"><div class="stack"><section><div class="between"><div class="row"><h2>'+t('Keywords','الكلمات المفتاحية')+'</h2><span class="badge">'+S.keys.length+'</span></div>'+btn('allKeys()',S.keys.some(k=>k.on)?t('Pause all','إيقاف الكل'):t('Enable all','تفعيل الكل'),null,'link')+'</div>'+S.keys.map((k,i)=>'<div class="row keyword">'+icon(15)+'<input aria-label="'+t('Keyword','كلمة')+' '+(i+1)+'" placeholder="'+t('Enter keyword','أدخل كلمة')+'" value="'+esc(k.v)+'" oninput="S.keys['+i+'].v=this.value;refreshHome()" onchange="persist()" onkeydown="if(event.key===\'Enter\')this.blur()"><input class="switch" type=checkbox aria-label="'+t('Enabled','تفعيل')+'" '+(k.on?'checked':'')+' onchange="S.keys['+i+'].on=this.checked;render()">'+ib('edit('+i+')',8,t('Keyword settings','إعدادات الكلمة'))+ib('removeKey('+i+')',6,t('Delete','حذف'),'danger')+'</div><p class="found" id="found'+i+'">'+keyStatus(k)+'</p>').join('')+btn('addKey()',t('Add keyword','إضافة كلمة'),7,'add')+'</section>'+paperPanel()+'</div><aside class="stack"><section><div class="between"><h2>'+t('Recent mentions','أحدث الإشارات')+'</h2>'+btn('go(1)',t('View feed','الأخبار'),null,'link')+'</div><div id="recent">'+recent(news)+'</div></section></aside></div>'
 }
 function recent(news){return news.slice(0,3).map(a=>'<button class="mini" onclick="jump('+articles().indexOf(a)+')"><small>'+esc(publisher(a))+' · '+ago(a)+stamp(a)+'</small><div dir="auto">'+esc(a[2])+'</div></button>').join('')||empty()}
 function count(){return S.keys.filter(k=>k.on&&k.v.trim()).length+t(' enabled keywords  ·  ',' كلمات مفعلة  ·  ')+hits().length+t(' matching articles',' أخبار مطابقة')}
@@ -132,8 +132,8 @@ function analytics(){
 function csv(){const link=document.createElement('a');link.href=URL.createObjectURL(new Blob(['\ufeffSource,Date,Headline,URL\n'+hits().map(([i,d,h,p,u])=>[sources[i],d,h,u].map(v=>'"'+v.replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\n')],{type:'text/csv'}));link.download='Kuwait-Pulse.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)}
 function settings(){return '<div class="list stack"><h1>'+t('Settings','الإعدادات')+'</h1><section class="stack"><h2>'+t('Workspace','مساحة العمل')+'</h2><p>'+(local?t('Keywords are synced with the server. Report selections stay in this browser. Push notifications are not available.','تُزامن الكلمات مع الخادم. تبقى اختيارات التقارير في هذا المتصفح. التنبيهات غير متاحة.'):t('Keywords and report selections are saved in this browser only. Priority is a preference. Push and cloud sync are offline.','تُحفظ الكلمات واختيارات التقارير في هذا المتصفح فقط. الأولوية تفضيل محفوظ. التنبيهات والمزامنة غير متصلة.'))+'</p>'+btn('S.ar=!S.ar;render()',t('العربية','English'),null,'outline')+btn('S.dark=!S.dark;render()',t('Switch theme','تغيير المظهر'),5,'outline')+'</section>'+access()+'</div>'}
 function access(){return '<section class="stack"><h2>'+t('Server access','الوصول إلى الخادم')+'</h2><p>'+statusText()+'</p>'+(token?btn('disconnect()',t('Disconnect this browser','فصل هذا المتصفح'),11,'outline'):'<form onsubmit="connect(event)" class="stack"><label>'+t('Access key','مفتاح الوصول')+'<input type=password name=key autocomplete=current-password minlength=24 required></label><button class="primary">'+t('Connect','اتصال')+'</button></form>')+'</section>'}
-function connect(e){e.preventDefault();token=e.target.key.value.trim();localStorage.setItem('pulseToken',token);S.run=true;sync().then(render)}
-function disconnect(){token=link='';delete S.synced;delete S.sent;delete S.revision;synced='';localStorage.removeItem('pulseToken');local=false;live=[];scan=null;revision=known=null;fresh.clear();render()}
+function connect(e){e.preventDefault();token=e.target.key.value.trim();localStorage.setItem('pulseToken',token);S.run=true;checkPapers();sync().then(render)}
+function disconnect(){token=link='';delete S.synced;delete S.sent;delete S.revision;synced='';issues={};localStorage.removeItem('pulseToken');local=false;live=[];scan=null;revision=known=null;fresh.clear();render()}
 async function api(path,options={}){
  const r=await fetch(path,{cache:'no-store',...options,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}})
  if(!r.ok)throw Object.assign(Error(),{status:r.status})
@@ -184,4 +184,48 @@ async function sync(){
  else if(changed){if(page==1)redraw();else if(page==0&&!typing)render();else if(page==0)refreshHome();else if(!typing)render()}
  else if(page==1&&!typing)redraw()
  else if(page==0)refreshHome()
+}
+
+// Keep publisher access available even when the monitoring service is offline.
+const papers=["https://kuwaittimes.com/archive-pdf/","https://alseyassah.com/عدد-اليوم/","","https://www.arabtimesonline.com/e-paper/","https://www.alraimedia.com/newspaper/pdf","https://www.alqabas.com/account/","https://pdf.alanba.com.kw/","https://www.aljarida.com/الأعداد-السابقة","https://www.annaharkw.com/annahar/Pdfs.aspx","https://alwasat.com.kw/"]
+let issues={}
+function paperRows(){
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kuwait'}).format(new Date())
+ return [4,5,6,7,1,8,9,0,3].map(i=>{
+  const item=issues[i]
+  let href=papers[i],label=({
+   5:t('Subscriber access','دخول المشتركين'),9:t('Publisher website','موقع الصحيفة'),
+   6:t('Edition viewer','تصفح العدد'),8:t('PDF archive','أعداد PDF'),
+   4:t('PDF editions','أعداد PDF'),7:t('PDF archive','أعداد PDF'),0:t('PDF archive','أعداد PDF')
+  })[i]||t('E-paper','النسخة الإلكترونية')
+  if(item && /^https:\/\//.test(item.url) && item.day<=today){
+   href=item.url
+   label=(item.pdf?'PDF · ':t('Posted · ','تاريخ النشر · '))+(item.day===today?t('Today','اليوم'):item.day)
+  }
+  return '<a class="paperRow" href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+icon(1)+'<strong>'+esc(outlet(i))+'</strong><small>'+esc(label)+'</small><span aria-hidden="true">↗</span></a>'
+ }).join('')
+}
+function paperPanel(){
+ return '<section><div class="row"><h2>'+t('Daily newspapers','الصحف اليومية')+'</h2><span class="badge">9</span></div><div id="paperList">'+paperRows()+'</div></section>'
+}
+
+let checkingPapers=false
+async function checkPapers(){
+ if(!token||checkingPapers||document.hidden)return
+ const session=token
+ checkingPapers=true
+ try{
+  const result=await api('/api/editions',{signal:AbortSignal.timeout(30000)})
+  if(token===session)issues=result
+ }catch{issues={}}
+ finally{
+  checkingPapers=false
+  const list=$('#paperList')
+  if(list)list.innerHTML=paperRows()
+ }
+}
+if(typeof window!=='undefined'){
+ window.addEventListener('focus',checkPapers)
+ window.setInterval(checkPapers,300000)
+ checkPapers()
 }

@@ -167,6 +167,47 @@ def agent_log():
         return agent.log(c)
 
 
+
+# Edition discovery is independent of saved keywords and never downloads PDF bodies.
+from concurrent.futures import ThreadPoolExecutor, wait
+from threading import Lock
+from time import monotonic
+from sources import fetch, parse_rss, pdf_links
+
+_EDITION_FEEDS = {1: 'https://alseyassah.com/rssFeed/100/', 3: 'https://www.arabtimesonline.com/rssFeed/89/'}
+_pool = ThreadPoolExecutor(max_workers=5)
+_guard = Lock()
+_checks = {}
+
+
+def latest_issue(i, today):
+    if i in PDF_INDEX:
+        links = pdf_links(i, today - timedelta(days=7))
+        day = max((d for d in links if d <= today and links[d].startswith('https://')), default=None)
+        if day:
+            return dict(day=day.isoformat(), url=links[day], pdf=True)
+    else:
+        records = parse_rss(i, fetch(_EDITION_FEEDS[i], 2_000_000, 12))
+        post = max((r for r in records if r[1][:10] <= today.isoformat()), key=lambda r: r[1], default=None)
+        if post:
+            return dict(day=post[1][:10], url=post[4], pdf=False)
+
+
+@app.get('/api/editions', dependencies=api)
+def latest_editions():
+    today = datetime.now(TZ).date()
+    jobs = {}
+    with _guard:
+        for i in (set(PDF_INDEX) | set(_EDITION_FEEDS)) - disabled():
+            previous = _checks.get(i)
+            if not previous or (previous[2].done() and (previous[0] != today or monotonic() >= previous[1])):
+                _checks[i] = (today, monotonic() + 295, _pool.submit(latest_issue, i, today))
+            jobs[i] = _checks[i][2]
+    if jobs:
+        wait(jobs.values(), timeout=12)
+    return {i: f.result() for i, f in jobs.items() if f.done() and not f.exception() and f.result()}
+
+
 @app.get('/desk')
 @app.get('/desk/')
 def old_address():
