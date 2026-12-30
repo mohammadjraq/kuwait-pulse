@@ -21,6 +21,10 @@ A Railway cron service runs `python cron.py` every hour (`0 * * * *`). It asks t
 
 Each keyword gets up to `SERPER_MAX_PAGES` result pages; the next page is read only while the current one is full and has something new. New pages are read for their headline, date and image. A result is dropped as a duplicate when its address, or its headline or text within a few days, matches a stored article. A returning article that changed substantially is marked Updated, when Google returns it again. Failed searches are retried. `GET /api/agent/log` (access key) lists past runs. Results stay in SQLite until the database is cleared. Google results are only as complete as the search provider returns, and login-walled social posts show Google's snippet only.
 
+## Uploading an issue
+
+Some publishers refuse automated readers, Al Nahar among them. On Home, **Upload an issue** takes a PDF you downloaded yourself (80 MB at most), with its newspaper and date. The scanner worker reads it, keeps the text of each page for keyword search and deletes the PDF. A result quotes the page and links to the publisher's site, not to the file.
+
 ## Local pilot
 
 Run from this directory on an isolated Linux workstation with Python 3.12, curl, Tesseract 5, English and Arabic data and the standard tsv config. Use Node 22+ for JS tests. Verify publisher permissions before polling. Never expose this unauthenticated pilot on a network.

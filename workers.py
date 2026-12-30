@@ -170,6 +170,48 @@ def index_edition(source, day, url, folder, pages):
                       f'{url}#page={n}', 'pdf', body)
 
 
+# --- Uploaded issues --------------------------------------------------------
+
+def upload_path(digest):
+    return cache_dir() / 'uploads' / (digest + '.pdf')
+
+
+def queued_uploads():
+    with db() as c:
+        return c.execute("SELECT url, source, day, digest, attempts, report FROM editions WHERE status='queued' "
+                         'ORDER BY updated').fetchall()
+
+
+def read_uploads():
+    """PDFs a person added, for publishers this app may not fetch itself."""
+    from scan import process
+    cache_dir().mkdir(parents=True, exist_ok=True)
+    for url, source, day, digest, attempts, report in queued_uploads():
+        report = json.loads(report)
+        path = upload_path(digest)
+        beat('scanner', 'running', f'uploaded {NAMES[source]} PDF {day}')
+        with open(cache_dir() / '.ocr.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            # Counted before reading, so a file that crashes the reader is not retried forever.
+            with db() as c:
+                c.execute('UPDATE editions SET attempts=? WHERE url=?', (attempts + 1, url))
+            try:
+                if attempts >= seconds('OCR_MAX_ATTEMPTS', 3, 1):
+                    raise ValueError('The file could not be read')
+                result = process(path, datetime.fromisoformat(day).date(), cache=cache_dir(), verify=False)
+                index_edition(source, day, url, Path(result.pop('cache')), result['pages'])
+                status = 'complete' if result['complete'] else 'review'
+                report.update(result)
+            except Exception as exc:
+                logging.warning('Upload %s %s: %s', source, day, exc)
+                status = 'failed'
+                report['error'] = str(exc)[:200] if isinstance(exc, ValueError) else type(exc).__name__
+        with db() as c:
+            c.execute('UPDATE editions SET status=?, report=?, updated=? WHERE url=?',
+                      (status, json.dumps(report), now(), url))
+        path.unlink(missing_ok=True)
+
+
 def scan_day(source, links, day, fetcher=fetch):
     if day not in links:
         return 'not listed'
@@ -364,6 +406,7 @@ def run(name):
                 monitor_once()
                 wait = seconds('PULSE_SECONDS', 300, 300)
             elif name == 'scanner':
+                read_uploads()
                 done = scan_once()
                 t = datetime.now(TZ)
                 wait = max(30, (next_run(t, done) - t).total_seconds())
@@ -377,6 +420,14 @@ def run(name):
         until = datetime.now(TZ) + timedelta(seconds=wait)
         while (left := (until - datetime.now(TZ)).total_seconds()) > 0:
             beat(name, state, detail or 'next run ' + until.strftime('%H:%M'))
+            if name == 'scanner' and state != 'error':
+                # An uploaded issue is read within seconds, without waiting for the next scan.
+                try:
+                    read_uploads()
+                except Exception:
+                    logging.exception('reading uploads failed')
+                time.sleep(min(5, left))
+                continue
             if name != 'backfill' or state == 'error':
                 time.sleep(min(60, left))
                 continue

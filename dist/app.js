@@ -46,12 +46,31 @@ function render(){
 const statusText=()=>local?t('Server monitoring • live','رصد الخادم • مباشر'):link=='denied'?t('Access key rejected','مفتاح الوصول مرفوض'):link=='offline'?t('Server offline • archive','الخادم غير متصل • الأرشيف'):t('Archive preview','معاينة الأرشيف')
 function home(){
  const news=hits()
- return '<div class="hero"><small class="row">'+icon(14)+statusText().toUpperCase()+'</small><h1>'+t('Keyword monitor','رصد الكلمات المفتاحية')+'</h1><p id="count">'+count()+'</p>'+btn('toggleRun()',S.run?t('Pause monitoring','إيقاف الرصد مؤقتاً'):t('Start monitoring','بدء الرصد'),S.run?13:12,'primary')+'</div><div class="grid"><section><div class="between"><div class="row"><h2>'+t('Keywords','الكلمات المفتاحية')+'</h2><span class="badge">'+S.keys.length+'</span></div>'+btn('allKeys()',S.keys.some(k=>k.on)?t('Pause all','إيقاف الكل'):t('Enable all','تفعيل الكل'),null,'link')+'</div>'+S.keys.map((k,i)=>'<div class="row keyword">'+icon(15)+'<input aria-label="'+t('Keyword','كلمة')+' '+(i+1)+'" placeholder="'+t('Enter keyword','أدخل كلمة')+'" value="'+esc(k.v)+'" oninput="S.keys['+i+'].v=this.value;refreshHome()" onchange="persist()" onkeydown="if(event.key===\'Enter\')this.blur()"><input class="switch" type=checkbox aria-label="'+t('Enabled','تفعيل')+'" '+(k.on?'checked':'')+' onchange="S.keys['+i+'].on=this.checked;render()">'+ib('edit('+i+')',8,t('Keyword settings','إعدادات الكلمة'))+ib('removeKey('+i+')',6,t('Delete','حذف'),'danger')+'</div><p class="found" id="found'+i+'">'+keyStatus(k)+'</p>').join('')+btn('addKey()',t('Add keyword','إضافة كلمة'),7,'add')+'</section><aside class="stack"><section><div class="between"><h2>'+t('Recent mentions','أحدث الإشارات')+'</h2>'+btn('go(1)',t('View feed','الأخبار'),null,'link')+'</div><div id="recent">'+recent(news)+'</div></section></aside></div>'
+ return '<div class="hero"><small class="row">'+icon(14)+statusText().toUpperCase()+'</small><h1>'+t('Keyword monitor','رصد الكلمات المفتاحية')+'</h1><p id="count">'+count()+'</p>'+btn('toggleRun()',S.run?t('Pause monitoring','إيقاف الرصد مؤقتاً'):t('Start monitoring','بدء الرصد'),S.run?13:12,'primary')+'</div><div class="grid"><section><div class="between"><div class="row"><h2>'+t('Keywords','الكلمات المفتاحية')+'</h2><span class="badge">'+S.keys.length+'</span></div>'+btn('allKeys()',S.keys.some(k=>k.on)?t('Pause all','إيقاف الكل'):t('Enable all','تفعيل الكل'),null,'link')+'</div>'+S.keys.map((k,i)=>'<div class="row keyword">'+icon(15)+'<input aria-label="'+t('Keyword','كلمة')+' '+(i+1)+'" placeholder="'+t('Enter keyword','أدخل كلمة')+'" value="'+esc(k.v)+'" oninput="S.keys['+i+'].v=this.value;refreshHome()" onchange="persist()" onkeydown="if(event.key===\'Enter\')this.blur()"><input class="switch" type=checkbox aria-label="'+t('Enabled','تفعيل')+'" '+(k.on?'checked':'')+' onchange="S.keys['+i+'].on=this.checked;render()">'+ib('edit('+i+')',8,t('Keyword settings','إعدادات الكلمة'))+ib('removeKey('+i+')',6,t('Delete','حذف'),'danger')+'</div><p class="found" id="found'+i+'">'+keyStatus(k)+'</p>').join('')+btn('addKey()',t('Add keyword','إضافة كلمة'),7,'add')+'</section><aside class="stack">'+uploadBox()+'<section><div class="between"><h2>'+t('Recent mentions','أحدث الإشارات')+'</h2>'+btn('go(1)',t('View feed','الأخبار'),null,'link')+'</div><div id="recent">'+recent(news)+'</div></section></aside></div>'
+}
+// Newspapers that can be added by hand: everything but the KUNA wire and the web.
+function uploadBox(){return '<section class="stack"><h2>'+t('Newspaper PDF','صحيفة PDF')+'</h2>'+(local?btn('uploadForm()',t('Upload an issue','رفع عدد'),7,'add')+'<div id="uploads">'+uploadList()+'</div>':'<p>'+t('Connect in Settings to upload an issue.','اتصل من الإعدادات لرفع عدد.')+'</p>')+'</section>'}
+function uploadList(){return (scan?.uploads||[]).map(u=>'<p class="found">'+esc(outlet(u.source))+' · <bdi>'+u.day+'</bdi> · '+(u.status==='queued'?t('Reading… this can take several minutes','جارٍ القراءة… قد تستغرق عدة دقائق'):u.status==='failed'?t('Could not be read','تعذرت قراءته'):u.pages+t(u.pages===1?' page searchable':' pages searchable',' صفحة قابلة للبحث')+(u.status==='review'?t(', some unclear',' · بعضها غير واضح'):''))+'</p>').join('')}
+function uploadForm(){
+ const today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kuwait'})
+ modal.innerHTML='<form><h2>'+t('Upload a newspaper PDF','رفع صحيفة PDF')+'</h2><label>'+t('Newspaper','الصحيفة')+'<select name="source">'+[8,0,1,3,4,5,6,7,9].map(i=>'<option value="'+i+'">'+esc(outlet(i))+'</option>').join('')+'</select></label><label>'+t('Issue date','تاريخ العدد')+'<input type=date name="day" value="'+today+'" max="'+today+'" required></label><label>'+t('PDF file, up to 80 MB','ملف PDF بحد أقصى 80 ميجابايت')+'<input type=file name="file" accept="application/pdf,.pdf" required></label><p id="uploadNote" role=status></p><div class="actions"><button type=button onclick="modal.close()">'+t('Cancel','إلغاء')+'</button><button class="primary">'+t('Upload','رفع')+'</button></div></form>'
+ modal.querySelector('form').onsubmit=upload;modal.showModal()
+}
+async function upload(e){
+ e.preventDefault()
+ const form=e.target,file=form.file.files[0],send=form.querySelector('.primary'),note=form.querySelector('#uploadNote')
+ if(file.size>80e6){note.textContent=t('This file is larger than 80 MB.','الملف أكبر من 80 ميجابايت.');return}
+ send.disabled=true;note.textContent=t('Uploading…','جارٍ الرفع…')
+ try{
+  const r=await fetch('/api/editions?source='+form.source.value+'&day='+form.day.value,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/pdf'},body:file})
+  if(!r.ok)throw r.status
+  modal.close();toast(t('Uploaded. Reading the pages now.','تم الرفع. جارٍ قراءة الصفحات.'));sync()
+ }catch(status){send.disabled=false;note.textContent=status===415?t('This is not a PDF file.','هذا ليس ملف PDF.'):t('Upload failed. Try again.','تعذر الرفع. حاول مرة أخرى.')}
 }
 function recent(news){return news.slice(0,3).map(a=>'<button class="mini" onclick="jump('+articles().indexOf(a)+')"><small>'+esc(publisher(a))+' · '+ago(a)+stamp(a)+'</small><div dir="auto">'+esc(a[2])+'</div></button>').join('')||empty()}
 function count(){return S.keys.filter(k=>k.on&&k.v.trim()).length+t(' enabled keywords  ·  ',' كلمات مفعلة  ·  ')+hits().length+t(' matching articles',' أخبار مطابقة')}
 // Saved to the server on change, not per keystroke, so half-typed words are never searched.
-function refreshHome(){$('#count').textContent=count();$('#recent').innerHTML=recent(hits());S.keys.forEach((k,i)=>{const line=$('#found'+i);if(line)line.innerHTML=keyStatus(k)})}
+function refreshHome(){const list=$('#uploads');if(list)list.innerHTML=uploadList();$('#count').textContent=count();$('#recent').innerHTML=recent(hits());S.keys.forEach((k,i)=>{const line=$('#found'+i);if(line)line.innerHTML=keyStatus(k)})}
 // What the server's newspaper and website search has done for one keyword.
 function keyStatus(k){
  if(!k.on||!k.v.trim())return ''
@@ -172,8 +191,10 @@ async function sync(){
  }else if(JSON.stringify(S.keys)!==synced)await pushKeys()
  else if(keys.revision>revision){adopt(keys);changed=true}
  const [data,runs]=await Promise.all([api('/api/news'),api('/api/scan')])
+ // A finished upload shows its results even while monitoring is paused.
+ const read=scan?.uploads&&JSON.stringify(scan.uploads)!==JSON.stringify(runs.uploads)
  scan=runs;local=true;link='ok'
- if(known===null||S.run){
+ if(known===null||S.run||read){
   if(known)data.articles.forEach(a=>{if(!known.has(a[4]))fresh.add(a[4])})
   known=new Set(data.articles.map(a=>a[4]));changed=changed||JSON.stringify(live)!==JSON.stringify(data.articles);live=data.articles
  }
