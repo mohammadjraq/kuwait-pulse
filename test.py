@@ -298,6 +298,47 @@ class Editions(Isolated):
         self.assertEqual([p.name for p in root.glob('*.pdf')], ['new.pdf'])
 
 
+class Uploads(Isolated):
+    def pdf(self):
+        with fitz.open() as doc:
+            doc.new_page().insert_text((72, 72), 'Annahar reports that PAFN inspected markets ' * 1)
+            return doc.tobytes()
+
+    def send(self, data, source=8, day=None, headers=AUTH):
+        return self.client.post(f'/api/editions?source={source}&day={day or TODAY}', content=data, headers=headers)
+
+    def test_bad_uploads_are_refused(self):
+        self.assertEqual(self.send(self.pdf(), headers={}).status_code, 401)
+        self.assertEqual(self.send(b'<html>').status_code, 415)
+        self.assertEqual(self.send(self.pdf(), source=2).status_code, 422)
+        self.assertEqual(self.send(self.pdf(), day=TODAY + timedelta(days=5)).status_code, 422)
+        with mock.patch.object(backend, 'UPLOAD_LIMIT', 10):
+            self.assertEqual(self.send(self.pdf()).status_code, 413)
+        self.assertEqual(workers.queued_uploads(), [])
+
+    def test_the_waiting_scanner_picks_up_uploads(self):
+        class Stop(BaseException):
+            pass
+        with mock.patch.object(workers, 'scan_once', return_value=True), \
+             mock.patch.object(workers, 'read_uploads') as read, \
+             mock.patch.object(workers.time, 'sleep', side_effect=[None, Stop]) as sleep:
+            with self.assertRaises(Stop):
+                workers.run('scanner')
+        self.assertEqual(read.call_count, 3)  # once before the scan, then at every wake-up
+        self.assertTrue(all(c.args[0] <= 5 for c in sleep.call_args_list))
+
+    @unittest.skipUnless(shutil.which('tesseract'), 'tesseract is not installed')
+    def test_an_uploaded_issue_reaches_the_feed(self):
+        self.assertEqual(self.send(self.pdf()).status_code, 202)
+        workers.read_uploads()
+        found = self.client.get('/api/news', headers=AUTH).json()['articles']
+        self.assertEqual([(a[0], a[5], a[6]) for a in found], [(8, ['PAFN'], 'pdf')])
+        self.assertIn('issue=', found[0][4])
+        done = self.client.get('/api/scan', headers=AUTH).json()['uploads']
+        self.assertEqual([(u['source'], u['pages']) for u in done], [(8, 1)])
+        self.assertEqual(list((self.dir / 'cache' / 'uploads').iterdir()), [])
+
+
 class Social(Isolated):
     def platforms(self, status=200):
         self.requests = []

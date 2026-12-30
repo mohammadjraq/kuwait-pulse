@@ -1,7 +1,7 @@
 """API for one owner. Every /api route needs ADMIN_TOKEN; only /health is public."""
-import hmac, json, os
-from datetime import datetime, timedelta
-from fastapi import Depends, FastAPI, Header, HTTPException
+import hashlib, hmac, json, os
+from datetime import date, datetime, timedelta
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -9,12 +9,16 @@ import agent
 import gdelt
 import social
 import websearch
+import workers as pipeline
 from matching import norm
-from sources import NAMES, UNAVAILABLE, LIMITED, RSS, WEBSITES, PDF_INDEX, disabled
-from store import TZ, db, get_keywords, set_keywords, matched_articles
+from sources import NAMES, UNAVAILABLE, LIMITED, RSS, WEBSITES, PDF_INDEX, DOMAINS, disabled
+from store import TZ, db, get_keywords, set_keywords, matched_articles, now
 
 app = FastAPI(title='Kuwait Pulse', docs_url=None, redoc_url=None, openapi_url=None)
 WORKERS = ('monitor', 'scanner', 'backfill', 'agent')
+UPLOAD_LIMIT = 80_000_000
+# Publishers that print a newspaper (all but the KUNA wire), with the site an uploaded result links to.
+PAPERS = {i: ('https://www.annaharkw.com/Home' if i == 8 else f'https://{d}/') for d, i in DOMAINS.items() if i != 2}
 
 
 def owner(authorization: str = Header('')):
@@ -125,7 +129,41 @@ def scan_results():
                     openai=dict(state=websearch.state(), **websearch.usage(c)),
                     pdf_sources={NAMES[i]: LIMITED['pdf'].get(i, 'monitored') for i in PDF_INDEX if i not in disabled()},
                     pdf_unavailable={NAMES[i]: why for i, why in UNAVAILABLE['pdf'].items()},
+                    uploads=uploads(c),
                     poll_seconds=60)
+
+
+def uploads(c):
+    rows = c.execute("SELECT source, day, status, report FROM editions WHERE report LIKE '%\"upload\": true%' "
+                     'ORDER BY updated DESC LIMIT 5')
+    return [dict(source=s, day=d, status=st, pages=json.loads(r).get('pages'), error=json.loads(r).get('error'))
+            for s, d, st, r in rows]
+
+
+@app.post('/api/editions', status_code=202, dependencies=api)
+async def upload_edition(request: Request, source: int, day: date):
+    """The body is one PDF issue. The scanner worker reads it; only its text is kept."""
+    if source not in PAPERS:
+        raise HTTPException(422, 'Unknown newspaper')
+    if day > datetime.now(TZ).date() + timedelta(days=1):
+        raise HTTPException(422, 'The issue date is in the future')
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > UPLOAD_LIMIT:
+            raise HTTPException(413, 'The PDF is larger than 80 MB')
+    if not data.startswith(b'%PDF-'):
+        raise HTTPException(415, 'Not a PDF file')
+    digest = hashlib.sha256(data).hexdigest()
+    path = pipeline.upload_path(digest)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    # The digest keeps a supplement apart from the main issue of the same day.
+    url = f'{PAPERS[source]}?issue={day}-{digest[:8]}'
+    with db() as c:
+        c.execute('INSERT OR REPLACE INTO editions VALUES(?,?,?,?,?,?,?,?)',
+                  (url, source, str(day), digest, 'queued', 0, json.dumps(dict(upload=True)), now()))
+    return dict(status='queued')
 
 
 @app.post('/api/search', dependencies=api)
