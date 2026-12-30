@@ -1,7 +1,7 @@
 """API for one owner. Every /api route needs ADMIN_TOKEN; only /health is public."""
-import hmac, json, os
+import hmac, json, os, re, subprocess
 from datetime import datetime, timedelta
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -10,7 +10,7 @@ import gdelt
 import social
 import websearch
 from matching import norm
-from sources import NAMES, UNAVAILABLE, LIMITED, RSS, WEBSITES, PDF_INDEX, disabled
+from sources import NAMES, UNAVAILABLE, LIMITED, RSS, WEBSITES, PDF_INDEX, disabled, fetch
 from store import TZ, db, get_keywords, set_keywords, matched_articles
 
 app = FastAPI(title='Kuwait Pulse', docs_url=None, redoc_url=None, openapi_url=None)
@@ -73,6 +73,37 @@ def health():
 def workers():
     with db() as c:
         return worker_status(c)
+
+
+IMAGE_TYPES = {b'\xff\xd8\xff': 'image/jpeg', b'\x89PNG': 'image/png', b'GIF8': 'image/gif', b'RIFF': 'image/webp'}
+FAVICON = re.compile(r'https://www\.google\.com/s2/favicons\?sz=64&domain=[a-z0-9.-]{1,200}')
+
+
+@app.get('/api/image', dependencies=api)
+def image(u: str = Query(max_length=2000)):
+    """Serves an outlet logo or a stored article image from this site, so reports can draw it."""
+    if not FAVICON.fullmatch(u):
+        with db() as c:
+            if not c.execute('SELECT 1 FROM agent_meta WHERE image=?', (u,)).fetchone():
+                raise HTTPException(404, 'Unknown image')
+    try:
+        data = fetch(u, 6_000_000, 15)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise HTTPException(502, 'Image could not be read')
+    kind = next((kind for start, kind in IMAGE_TYPES.items() if data.startswith(start)), None)
+    if not kind:
+        raise HTTPException(415, 'Not an image')
+    return Response(data, media_type=kind, headers={'Cache-Control': 'private, max-age=86400'})
+
+
+@app.get('/api/article', dependencies=api)
+def article(u: str = Query(max_length=2000)):
+    """The stored text of one article, for the feed's full article view."""
+    with db() as c:
+        row = c.execute("SELECT body FROM pages WHERE url=? AND origin!='pdf'", (u,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Unknown article')
+    return dict(text=row[0] or '')
 
 
 @app.get('/api/keywords', dependencies=api)
