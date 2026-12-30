@@ -41,7 +41,7 @@ function render(){
  persist();document.documentElement.dir=t('ltr','rtl');document.documentElement.lang=t('en','ar');document.body.className=S.dark?'dark':''
  $('header').innerHTML='<div class="brand">'+icon(14)+'Kuwait<span>Pulse</span></div><div class="row">'+btn('S.ar=!S.ar;render()',t('العربية','English'))+ib('S.dark=!S.dark;render()',S.dark?17:5,t('Theme','المظهر'))+'<button class="avatar" onclick="go(4)">MJ</button></div>'
  $('nav').innerHTML=t(['Home','Feed','Analytics','Reports','Settings'],['الرئيسية','الأخبار','التحليلات','التقارير','الإعدادات']).map((v,i)=>btn('go('+i+')',v,i,page==i?'on':'')).join('')
- main.innerHTML=[home,feed,analytics,reports,settings][page]();updateBar()
+ main.innerHTML=[home,feed,analytics,reports,settings][page]();updateBar();loadFullText()
 }
 const statusText=()=>local?t('Server monitoring • live','رصد الخادم • مباشر'):link=='denied'?t('Access key rejected','مفتاح الوصول مرفوض'):link=='offline'?t('Server offline • archive','الخادم غير متصل • الأرشيف'):t('Archive preview','معاينة الأرشيف')
 function home(){
@@ -75,7 +75,26 @@ function edit(i){
 }
 function jump(i){go(1);$('#a'+i)?.scrollIntoView({block:'center'})}
 function empty(){return '<p class="sp">'+t('No matches in the available archive. Coverage is incomplete.','لا توجد نتائج في الأرشيف المتاح. التغطية غير مكتملة.')+'</p>'}
-function feed(){return '<div class="list"><div id="cards" class="list">'+cards()+'</div></div>'}
+const SIZES=[['compact','Compact','مضغوط','M4 5h16M4 9.7h16M4 14.3h16M4 19h16'],['standard','Standard','قياسي','M4 4h16v7H4zM4 14h16v6H4z'],['large','Full article','الخبر كاملاً','M4 4h16v16H4z']]
+const feedSize=()=>SIZES.some(s=>s[0]===S.size)?S.size:'standard'
+function setSize(v){S.size=v;persist();$('#cards').className='list size-'+v;document.querySelectorAll('.sizes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.size===v));redraw()}
+// Full article view reads each stored text when its card comes near the screen. PDF pages keep their excerpt.
+const fullText=new Map()
+let watcher
+function loadFullText(){
+ watcher?.disconnect()
+ if(page!=1||feedSize()!='large'||!local||typeof IntersectionObserver=='undefined')return
+ watcher=new IntersectionObserver(seen=>seen.forEach(async({isIntersecting,target})=>{
+  const a=articles()[target.id.slice(1)]
+  if(!isIntersecting||!a||fullText.has(a[4]))return
+  watcher.unobserve(target);fullText.set(a[4],'')
+  try{const {text}=await api('/api/article?u='+encodeURIComponent(a[4]));if(text.length>a[3].length){fullText.set(a[4],text);const p=target.querySelector('.story');if(p)p.innerHTML=highlight(text)}}
+  catch{fullText.delete(a[4])}
+ }),{rootMargin:'600px'})
+ document.querySelectorAll('#cards article').forEach(el=>{const a=articles()[el.id.slice(1)];if(a&&a[6]&&a[6]!='pdf')watcher.observe(el)})
+}
+function sizeBar(){return '<div class="toolbar between"><span class="sub">'+t('Display size','حجم العرض')+'</span><div class="sizes" role="group" aria-label="'+t('Feed display size','حجم عرض الأخبار')+'">'+SIZES.map(([v,en,ar,d])=>'<button data-size="'+v+'" aria-pressed="'+(feedSize()===v)+'" onclick="setSize(\''+v+'\')"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="'+d+'"/></svg>'+t(en,ar)+'</button>').join('')+'</div></div>'}
+function feed(){return '<div class="list">'+sizeBar()+'<div id="cards" class="list size-'+feedSize()+'">'+cards()+'</div></div>'}
 function highlight(s){let html=esc(s);const values=S.keys.filter(k=>k.on&&k.v.trim()).map(k=>esc(k.v).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));return values.length?html.replace(new RegExp(values.join('|'),'gi'),'<mark>$&</mark>'):html}
 const feedIcons={
  website:['Website','موقع إلكتروني','<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.2" ry="9.5"/><path d="M3 12h18"/>'],
@@ -116,9 +135,9 @@ function feedIcon(a){
 function cards(){const rows=hits()
  return '<b>'+rows.length+t(' results',' نتائج')+'</b>'+(rows.map(a=>{
  let [s,d,h,p,url]=a,i=articles().indexOf(a)
- return '<article id=a'+i+'><div class="between"><div class="row"><input aria-label="Select" type=checkbox '+(selected.includes(url)?'checked':'')+' onchange="choose('+i+')"><span class="tile">'+sources[s].split(' ').map(w=>w[0]).join('')+logo(a)+'</span><b dir="auto">'+esc(publisher(a))+'</b>'+feedIcon(a)+(fresh.has(url)?'<span class="badge">'+t('New','جديد')+'</span>':'')+(a[8]?.updated?'<span class="badge">'+t('Updated','محدّث')+'</span>':'')+'</div>'+ib('bookmark('+i+')',10,t('Bookmark','حفظ'),S.saved.includes(url)?'primary':'')+'</div>'+picture(a)+'<h2 class="sp" dir=auto>'+highlight(h)+'</h2><p dir=auto>'+highlight(p)+'</p>'+matched(a)+'<footer class="between"><span>'+esc(publisher(a))+' · '+when(a)+'</span><a target=_blank rel=noopener href="'+esc(url)+'">'+t('Original','المصدر')+'</a></footer></article>'}).join('')||empty())
+ return '<article id=a'+i+'><div class="between"><div class="row"><input aria-label="Select" type=checkbox '+(selected.includes(url)?'checked':'')+' onchange="choose('+i+')"><span class="tile">'+sources[s].split(' ').map(w=>w[0]).join('')+logo(a)+'</span><b dir="auto">'+esc(publisher(a))+'</b>'+feedIcon(a)+(fresh.has(url)?'<span class="badge">'+t('New','جديد')+'</span>':'')+(a[8]?.updated?'<span class="badge">'+t('Updated','محدّث')+'</span>':'')+'</div>'+ib('bookmark('+i+')',10,t('Bookmark','حفظ'),S.saved.includes(url)?'primary':'')+'</div>'+picture(a)+'<h2 class="sp" dir=auto>'+highlight(h)+'</h2><p class="story" dir=auto>'+highlight(feedSize()=='large'&&fullText.get(url)||p)+'</p>'+matched(a)+'<footer class="between"><span>'+esc(publisher(a))+' · '+when(a)+'</span><a target=_blank rel=noopener href="'+esc(url)+'">'+t('Original','المصدر')+'</a></footer></article>'}).join('')||empty())
 }
-function redraw(){$('#cards').innerHTML=cards();updateBar()}
+function redraw(){$('#cards').innerHTML=cards();updateBar();loadFullText()}
 function toggle(arr,url){if(arr.includes(url))arr.splice(arr.indexOf(url),1);else arr.push(url)}
 function choose(i){toggle(selected,articles()[i][4]);updateBar()}
 function bookmark(i){toggle(S.saved,articles()[i][4]);persist();redraw()}
