@@ -8,7 +8,7 @@ import social
 import websearch
 from clip import find
 from matching import matches, norm, variants
-from sources import (RSS, MORE_RSS, SITEMAPS, WEBSITES, BLOCKED, listing_urls, read_wasat, PDF_INDEX, UNAVAILABLE, LIMITED, NAMES, disabled, fetch, parse_rss, sitemap_urls,
+from sources import (RSS, MORE_RSS, SITEMAPS, WEBSITES, BLOCKED, listing_urls, read_wasat, PDF_INDEX, ISSUE_FEEDS, UNAVAILABLE, LIMITED, NAMES, disabled, fetch, parse_rss, sitemap_urls,
                      read_article, pdf_links, local)
 from store import TZ, db, beat, attempt, save_page, get_keywords, now, canonical
 
@@ -148,7 +148,8 @@ def _edition(source, day, url, fetcher):
         else:
             path = cache_dir() / (digest + '.pdf')
             path.write_bytes(payload)
-            report = process(path, day, cache=cache_dir())
+            # Feed issues are dated by the publisher's own post; their covers have no text date to check.
+            report = process(path, day, cache=cache_dir(), **({'verify': False} if source in ISSUE_FEEDS else {}))
             index_edition(source, day, url, Path(report.pop('cache')), report['pages'])
             status = 'complete' if report['complete'] else 'review'
     except Exception as exc:

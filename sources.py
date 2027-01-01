@@ -28,17 +28,20 @@ SITEMAPS = {0: 'https://kuwaittimes.com/sitemaps/{y}/{m}/sitemap_0.xml',
 LISTINGS = {9: 'https://alwasat.com.kw/'}
 WEBSITES = sorted(set(SITEMAPS) | set(LISTINGS))
 BLOCKED = 'Publisher blocks automated access'
-PDF_INDEX = {0: 'https://kuwaittimes.com/archive-pdf', 4: 'https://www.alraimedia.com/newspaper/pdf',
-             7: 'https://www.aljarida.com/'}
+# These post each issue as an article that carries the PDF; the feed lists those articles.
+ISSUE_FEEDS = {1: 'https://alseyassah.com/rssFeed/100/', 3: 'https://www.arabtimesonline.com/rssFeed/89/'}
+PDF_INDEX = {**ISSUE_FEEDS, 0: 'https://kuwaittimes.com/archive-pdf', 4: 'https://www.alraimedia.com/newspaper/pdf',
+             7: 'https://www.aljarida.com/', 9: 'https://alwasat.com.kw/newspdf.aspx'}
 UNAVAILABLE = {
     'website': {2: 'News loads only through an interface its robots.txt disallows',
                 5: 'Article text is not in the page without an account', 8: BLOCKED},
-    'pdf': {1: 'No downloadable edition link found', 2: 'Wire service, no newspaper', 3: 'No downloadable edition link found',
-            5: 'Subscription required', 6: 'Publisher blocks automated access', 8: 'Publisher blocks automated access',
-            9: 'No discovery path'},
+    'pdf': {2: 'Wire service, no newspaper',
+            5: 'Subscription required', 6: 'Publisher blocks automated access', 8: 'Publisher blocks automated access'},
 }
 LIMITED = {'website': {6: 'RSS holds only recent items', 9: 'Only articles currently linked from its pages; no 30-day archive'},
-           'pdf': {4: 'Only the current issue is listed', 7: 'Only the current issue is listed (past-issues page blocks bots)'}}
+           'pdf': {4: 'Only the current issue is listed', 7: 'Only the current issue is listed (past-issues page blocks bots)',
+                   9: 'Only the current issue is read',
+                   1: 'Only issues still in the feed', 3: 'Only issues still in the feed'}}
 AGENT = 'KuwaitPulsePilot/0.2'
 
 
@@ -193,8 +196,57 @@ def read_wasat(data):
     return dict(title=label('lblTitle'), summary=body[:600], body=body[:40_000], published=stamp)
 
 
+MONTHS_AR = 'يناير فبراير مارس أبريل مايو يونيو يوليو أغسطس سبتمبر أكتوبر نوفمبر ديسمبر'.split()
+
+
+def issue_date(title, url, posted):
+    """The issue date the publisher names; issues are posted the evening before."""
+    text = f'{title} {unquote(url)}'.lower()
+    try:
+        if m := re.search(r'(\d{1,2})(?:st|nd|rd|th)[- ]([a-z]{3})[a-z]*[- ](\d{4})', text):
+            return datetime.strptime(f'{m[1]} {m[2]} {m[3]}', '%d %b %Y').date()
+        if m := re.search(rf'(\d{{1,2}})(?:\s*و\s*\d{{1,2}})?[ -]*({"|".join(MONTHS_AR)})[ -]*(\d{{4}})', text):
+            return datetime(int(m[3]), MONTHS_AR.index(m[2]) + 1, int(m[1])).date()
+        if m := re.search(r'\d{4}-\d{2}-\d{2}', title):
+            return datetime.fromisoformat(m[0]).date()
+    except ValueError:
+        pass
+    return posted
+
+
+def feed_pdfs(i, since, fetcher=fetch):
+    found = {}
+    for _, stamp, title, _, article in parse_rss(i, fetcher(ISSUE_FEEDS[i], 2_000_000)):
+        day = issue_date(title, article, datetime.fromisoformat(stamp).date())
+        if day < since or day in found:
+            continue
+        text = html.unescape(fetcher(article, 3_000_000).decode('utf-8', 'replace'))
+        link = re.search(r'[^"\'\s<>()=]*/uploads/[^"\'\s<>()]+?\.pdf', text)
+        url = urljoin(article, link[0]) if link else ''
+        if link and source_for(url) == i:
+            found[day] = url
+    return found
+
+
+def wasat_pdf(since, fetcher=fetch):
+    """Al Wasat shows one issue: its date is in the date picker and its file has an opaque name."""
+    text = fetcher(PDF_INDEX[9], 8_000_000).decode('cp1256', 'replace')
+    when = re.search(r'id="ctl00_ContentPlaceHolder1_txtDate" value="(\d{2}/\d{2}/\d{4})"', text)
+    link = re.search(r'href="(Archive/[^"]+\.pdf)"', text)
+    if not when or not link:
+        raise ValueError('Empty or changed page format')
+    day = datetime.strptime(when[1], '%d/%m/%Y').date()
+    # The date keeps issues apart even if the publisher reuses a file name.
+    url = f'{urljoin(PDF_INDEX[9], link[1])}?issue={day}'
+    return {day: url} if day >= since and source_for(url) == 9 else {}
+
+
 def pdf_links(i, since, fetcher=fetch):
     """{issue date: url} listed by the publisher, from `since` onwards."""
+    if i == 9:
+        return wasat_pdf(since, fetcher)
+    if i in ISSUE_FEEDS:
+        return feed_pdfs(i, since, fetcher)
     found = {}
     for n in range(1, 8):
         page = PDF_INDEX[i] + (f'?pgno={n}' if i == 0 and n > 1 else '')

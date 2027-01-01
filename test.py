@@ -239,6 +239,35 @@ class Sources(Isolated):
         self.assertEqual(len(self.client.get('/api/news', headers=AUTH).json()['articles']), 1)
 
 
+class AlWasatPdf(unittest.TestCase):
+    def test_current_issue_is_dated_from_the_page(self):
+        page = ('<input type="hidden" id="ctl00_ContentPlaceHolder1_txtDate" value="01/01/2027" />'
+                '<a href="Archive/111abc.pdf">العدد</a>').encode('cp1256')
+        day = datetime(2027, 1, 1).date()
+        self.assertEqual(sources.pdf_links(9, day, lambda *a: page),
+                         {day: 'https://alwasat.com.kw/Archive/111abc.pdf?issue=2027-01-01'})
+        self.assertEqual(sources.pdf_links(9, day + timedelta(days=1), lambda *a: page), {})
+        with self.assertRaises(ValueError):
+            sources.pdf_links(9, day, lambda *a: b'<html></html>')
+
+
+class FeedPdfs(unittest.TestCase):
+    def test_the_pdf_inside_each_issue_post_is_read(self):
+        day = datetime(2027, 1, 1).date()
+        url = 'https://alseyassah.com/article/1/x/'
+        rss = (f'<rss><channel><item><title>1و2 يناير 2027</title><link>{url}</link>'
+               '<pubDate>Thu, 31 Dec 2026 21:00:00 +0300</pubDate></item></channel></rss>').encode()
+        pages = {sources.ISSUE_FEEDS[1]: rss, url: b'<a href="/alseyassah/uploads/images/1.pdf">PDF</a>'}
+        self.assertEqual(sources.pdf_links(1, day, lambda u, *a: pages[u]),
+                         {day: 'https://alseyassah.com/alseyassah/uploads/images/1.pdf'})
+        pages[url] = b"<div data-file='https://alseyassah.com/alseyassah/uploads/images/2.pdf'></div>"
+        self.assertEqual(sources.pdf_links(1, day, lambda u, *a: pages[u]),
+                         {day: 'https://alseyassah.com/alseyassah/uploads/images/2.pdf'})
+        posted = datetime(2026, 12, 31).date()
+        self.assertEqual(sources.issue_date('1st Jan', 'https://x/news/1st-jan-2027-epaper/', posted), day)
+        self.assertEqual(sources.issue_date('2026-12-30', url, posted), datetime(2026, 12, 30).date())
+
+
 class Schedule(unittest.TestCase):
     def test_original_schedule(self):
         for hour, minute, expected in [(0, 0, '00:05'), (1, 59, '02:00'), (2, 0, '02:10'), (4, 0, '04:15'),
