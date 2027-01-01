@@ -208,14 +208,14 @@ async function sync(){
 }
 
 // Keep publisher access available even when the monitoring service is offline.
-const papers=["https://kuwaittimes.com/archive-pdf/","https://alseyassah.com/عدد-اليوم/","","https://www.arabtimesonline.com/e-paper/","https://www.alraimedia.com/newspaper/pdf","https://www.alqabas.com/account/","https://pdf.alanba.com.kw/","https://www.aljarida.com/الأعداد-السابقة","https://www.annaharkw.com/annahar/Pdfs.aspx","https://alwasat.com.kw/"]
+const papers=["https://kuwaittimes.com/archive-pdf/","https://alseyassah.com/عدد-اليوم/","","https://www.arabtimesonline.com/e-paper/","https://www.alraimedia.com/newspaper/pdf","https://www.alqabas.com/account/","https://pdf.alanba.com.kw/","https://www.aljarida.com/الأعداد-السابقة","https://www.annaharkw.com/annahar/Pdfs.aspx","https://alwasat.com.kw/mobile/newspdf.aspx"]
 let issues={}
 function paperRows(){
  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kuwait'}).format(new Date())
  return [4,5,6,7,1,8,9,0,3].map(i=>{
   const item=issues[i]
   let href=papers[i],label=({
-   5:t('Subscriber access','دخول المشتركين'),9:t('Publisher website','موقع الصحيفة'),
+   5:t('Subscriber access','دخول المشتركين'),9:t('PDF edition','عدد PDF'),
    6:t('Edition viewer','تصفح العدد'),8:t('PDF archive','أعداد PDF'),
    4:t('PDF editions','أعداد PDF'),7:t('PDF archive','أعداد PDF'),0:t('PDF archive','أعداد PDF')
   })[i]||t('E-paper','النسخة الإلكترونية')

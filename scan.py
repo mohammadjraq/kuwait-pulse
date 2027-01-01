@@ -55,8 +55,11 @@ def process(path,day,cache='cache',verify=True):
             arabic=bool(re.search(rf'(?<![0-9]){ar_date}|{day.year} {month} *{day.day}(?![0-9])',cover[:180]))
             # Some Arabic mastheads sit late in extraction order but print "MONDAY 28 DECEMBER 2026".
             masthead=f"{day:%A} {day.day} {day:%B} {day.year}".upper() in cover
+            # Al Wasat prints "2027 يناير1/ـ ه1448" well into the cover text.
+            wasat=re.search(rf'{day.year} {month} *{day.day} */ *ـ? *ه',cover)
+            if wasat:expected=re.search(r'صفحة *ـ* *([0-9]+)',cover) or expected
             if arabic or masthead:expected=re.search(r'صفحة *([0-9]+)',cover[:180] if arabic else cover) or expected
-            if not arabic and not masthead and day.strftime('%B %d, %Y').upper().replace(' 0',' ') not in cover.replace(' 0',' '):raise ValueError('Unverified cover date')
+            if not arabic and not masthead and not wasat and day.strftime('%B %d, %Y').upper().replace(' 0',' ') not in cover.replace(' 0',' '):raise ValueError('Unverified cover date')
     if n>int(os.getenv('OCR_MAX_PAGES','100')):raise ValueError('Too many pages')
     with ProcessPoolExecutor(max_workers=int(os.getenv('OCR_WORKERS','2'))) as pool:
         flags=list(pool.map(read_page,[(path,i,folder) for i in range(n)]))
